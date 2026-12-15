@@ -1,5 +1,6 @@
 -- AUTO STAT REROLL - ANIME CRUSADERS X (Luau)
--- Lọc Worthiness >= 100% đầu tiên -> Bấm thẳng Slot #1 (không bấm Select) -> Tự quay / Convert + Confirm
+-- Fix lỗi nhận nhầm Collection còn mở sau khi bấm Slot #1 (lọc UI ngoài màn hình / trong suốt)
+-- Lọc Worthiness >= 100% đầu tiên -> Bấm thẳng Slot #1 -> Tự quay / Convert + Confirm
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -78,18 +79,35 @@ local function getObjTexts(obj)
     return out
 end
 
+local function isOnScreen(obj)
+    local cam = workspace.CurrentCamera
+    local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+    local pos = obj.AbsolutePosition
+    local sz = obj.AbsoluteSize
+    if sz.X < 2 or sz.Y < 2 then return false end
+    if pos.X + sz.X <= 2 or pos.Y + sz.Y <= 2 then return false end
+    if pos.X >= vp.X - 2 or pos.Y >= vp.Y - 2 then return false end
+    return true
+end
+
 local function isGuiVisible(obj)
     if not obj or not obj.Parent then return false end
     if obj:IsA("GuiObject") then
         if not obj.Visible then return false end
-        if obj.AbsoluteSize.X < 2 or obj.AbsoluteSize.Y < 2 then return false end
+        if not isOnScreen(obj) then return false end
+        if (obj:IsA("TextLabel") or obj:IsA("TextButton") or obj:IsA("TextBox")) and obj.TextTransparency >= 0.95 then
+            return false
+        end
     end
+
     local cur = obj
     while cur and cur ~= playerGui and cur ~= CoreGui do
         if cur.Name == UI_NAME then return false end
         if cur:IsA("LayerCollector") then
             if not cur.Enabled then return false end
             return true
+        elseif cur:IsA("CanvasGroup") then
+            if (not cur.Visible) or cur.GroupTransparency >= 0.95 then return false end
         elseif cur:IsA("GuiObject") then
             if not cur.Visible then return false end
         end
@@ -336,140 +354,6 @@ local function waitUntil(conditionFn, timeoutSec, stepSec)
     return conditionFn()
 end
 
--- ==================== NHẬN DIỆN MÀN HÌNH & LỌC WORTHINESS ====================
-local function isFiltersModalOpen(items)
-    local hasApply = findButtonStrict(items, { "apply", "áp dụng" }, nil, nil, 15) ~= nil
-    if not hasApply then return false end
-    for _, it in ipairs(items) do
-        if textMatchesAny(it.texts, { "worthiness", "stat grades", "at least", "clear" }) then
-            return true
-        end
-    end
-    return false
-end
-
-local function isCollectionOpen(items)
-    if isFiltersModalOpen(items) then return false end
-    local hasPickerBtn = (findButtonStrict(items, { "chọn", "select" }, nil, nil, 10) ~= nil)
-        or (findButtonStrict(items, { "hủy", "cancel" }, nil, nil, 10) ~= nil)
-        or (findButtonStrict(items, { "filters" }, { "filters" }, nil, 16) ~= nil)
-    if not hasPickerBtn then return false end
-
-    for _, it in ipairs(items) do
-        if textMatchesAny(it.texts, { "bộ sưu tập", "collection", "filters", "mỹ phẩm", "cosmetics" }) then
-            return true
-        end
-    end
-    return false
-end
-
-local function isStatPotentialScreen(items)
-    if isFiltersModalOpen(items) or isCollectionOpen(items) then
-        return false
-    end
-    for _, it in ipairs(items) do
-        if textMatchesAny(it.texts, { "stat potential", "tiềm năng chỉ số" }) then
-            return true
-        end
-    end
-    return (findButtonByKeywords(items, DU_KEYWORDS) ~= nil) or (findRerollButton(items) ~= nil)
-end
-
-local function hasNoUnitSelected(items)
-    for _, it in ipairs(items) do
-        if textMatchesAny(it.texts, {
-            "no unit selected",
-            "pick a unit",
-            "click to choose a unit",
-            "chưa chọn đơn vị",
-            "chọn một đơn vị",
-            "nhấp để chọn một đơn vị",
-        }) then
-            return true
-        end
-    end
-    return false
-end
-
-local function scrollFiltersToBottom()
-    for _, sf in ipairs(playerGui:GetDescendants()) do
-        if sf:IsA("ScrollingFrame") and isGuiVisible(sf) then
-            local hasWorthiness = false
-            for _, d in ipairs(sf:GetDescendants()) do
-                if d:IsA("TextLabel") or d:IsA("TextButton") then
-                    local low = string.lower(stripRichText(d.Text))
-                    if string.find(low, "worthiness", 1, true)
-                        or string.find(low, "stat grades", 1, true)
-                        or string.find(low, "xứng đáng", 1, true) then
-                        hasWorthiness = true
-                        break
-                    end
-                end
-            end
-            if hasWorthiness then
-                pcall(function()
-                    local maxY = math.max(sf.AbsoluteCanvasSize.Y, 2000)
-                    sf.CanvasPosition = Vector2.new(0, maxY)
-                end)
-                return true
-            end
-        end
-    end
-    return false
-end
-
-local function findWorthinessTextBox(items)
-    local anchorY = nil
-    for _, it in ipairs(items) do
-        if textMatchesAny(it.texts, { "worthiness", "at least or exactly", "giá trị xứng đáng", "ít nhất" }) then
-            anchorY = it.y
-            break
-        end
-    end
-
-    local bestNear, minDy = nil, 99999
-    for _, inst in ipairs(playerGui:GetDescendants()) do
-        if inst:IsA("TextBox") and isGuiVisible(inst) then
-            local ph = string.lower(stripRichText(inst.PlaceholderText or ""))
-            local isSearch = string.find(ph, "search", 1, true) or string.find(ph, "tìm kiếm", 1, true)
-            if not isSearch then
-                if string.find(ph, "150", 1, true)
-                    or string.find(ph, "0-400", 1, true)
-                    or string.find(ph, "e.g.", 1, true)
-                    or string.find(ph, "worthiness", 1, true) then
-                    return inst
-                end
-                if anchorY then
-                    local cy = inst.AbsolutePosition.Y + inst.AbsoluteSize.Y * 0.5
-                    local dy = math.abs(cy - anchorY)
-                    if dy <= 130 and dy < minDy then
-                        minDy = dy
-                        bestNear = inst
-                    end
-                end
-            end
-        end
-    end
-
-    return bestNear
-end
-
-local function fillTextBoxValue(tb, valueStr)
-    if not tb or not tb.Parent then return false end
-    local ok = pcall(function()
-        tb:CaptureFocus()
-        task.wait(0.08)
-        tb.Text = valueStr
-        task.wait(0.08)
-        tb:ReleaseFocus(true)
-        task.wait(0.05)
-        if tb.Text ~= valueStr then
-            tb.Text = valueStr
-        end
-    end)
-    return ok
-end
-
 -- ==================== LOGIC ĐỌC CHỈ SỐ ====================
 local function getWorthinessPercent(items)
     local anchorY = nil
@@ -514,6 +398,17 @@ local function getWorthinessPercent(items)
         if c.val > maxVal then maxVal = c.val end
     end
     return maxVal
+end
+
+local function hasStatBonusText(items)
+    for _, it in ipairs(items) do
+        for _, txt in ipairs(it.texts) do
+            if string.find(txt, "%+%s*%d+%.?%d*%s*%%") then
+                return true
+            end
+        end
+    end
+    return false
 end
 
 local function hasConfirmPopup(items)
@@ -620,7 +515,161 @@ local function buildSignature(items, pct, hasTarget)
     return tostring(pct or "NA") .. "#" .. (hasTarget and "1" or "0") .. "#" .. table.concat(parts, "|")
 end
 
--- Tìm danh sách ô unit (slot) trong Bộ sưu tập và trả kèm ScrollingFrame chứa nó để cuộn về đầu
+-- ==================== NHẬN DIỆN MÀN HÌNH & LỌC WORTHINESS ====================
+local function isFiltersModalOpen(items)
+    local hasApply = findButtonStrict(items, { "apply", "áp dụng" }, nil, nil, 15) ~= nil
+    if not hasApply then return false end
+    for _, it in ipairs(items) do
+        if textMatchesAny(it.texts, { "worthiness", "stat grades", "at least", "clear" }) then
+            return true
+        end
+    end
+    return false
+end
+
+local function isCollectionOpen(items)
+    if isFiltersModalOpen(items) then return false end
+    local hasCollectionHeader = false
+    for _, it in ipairs(items) do
+        if textMatchesExact(it.texts, { "collection", "bộ sưu tập" }) then
+            hasCollectionHeader = true
+            break
+        end
+    end
+    if not hasCollectionHeader then return false end
+
+    local hasCollectionControl =
+        (findButtonStrict(items, { "chọn", "select" }, nil, nil, 10) ~= nil)
+        or (findButtonStrict(items, { "hủy", "cancel" }, nil, nil, 10) ~= nil)
+        or (findButtonStrict(items, { "filters" }, { "filters" }, nil, 16) ~= nil)
+    return hasCollectionControl
+end
+
+local function isStatPotentialScreen(items)
+    if isFiltersModalOpen(items) or isCollectionOpen(items) then
+        return false
+    end
+    for _, it in ipairs(items) do
+        if textMatchesAny(it.texts, { "stat potential", "tiềm năng chỉ số" }) then
+            return true
+        end
+    end
+    return (findButtonByKeywords(items, DU_KEYWORDS) ~= nil) or (findRerollButton(items) ~= nil)
+end
+
+local function hasNoUnitSelected(items)
+    for _, it in ipairs(items) do
+        if textMatchesAny(it.texts, {
+            "no unit selected",
+            "pick a unit",
+            "click to choose a unit",
+            "chưa chọn đơn vị",
+            "chọn một đơn vị",
+            "nhấp để chọn một đơn vị",
+        }) then
+            return true
+        end
+    end
+    return false
+end
+
+-- Nhận diện trực tiếp unit đã vào bảng Stat Potential (kể cả khi chữ ẩn khác chưa kịp tắt)
+local function hasLoadedUnitOnStatPotential(items)
+    if not isStatPotentialScreen(items) then return false end
+    for _, it in ipairs(items) do
+        if textMatchesAny(it.texts, { "click to change", "nhấp để thay đổi", "thay đổi đơn vị" }) then
+            return true
+        end
+    end
+    if hasStatBonusText(items) and (not hasNoUnitSelected(items)) then
+        return true
+    end
+    if getWorthinessPercent(items) ~= nil and (not hasNoUnitSelected(items)) then
+        return true
+    end
+    return false
+end
+
+local function scrollFiltersToBottom()
+    for _, sf in ipairs(playerGui:GetDescendants()) do
+        if sf:IsA("ScrollingFrame") and isGuiVisible(sf) then
+            local hasWorthiness = false
+            for _, d in ipairs(sf:GetDescendants()) do
+                if d:IsA("TextLabel") or d:IsA("TextButton") then
+                    local low = string.lower(stripRichText(d.Text))
+                    if string.find(low, "worthiness", 1, true)
+                        or string.find(low, "stat grades", 1, true)
+                        or string.find(low, "xứng đáng", 1, true) then
+                        hasWorthiness = true
+                        break
+                    end
+                end
+            end
+            if hasWorthiness then
+                pcall(function()
+                    local maxY = math.max(sf.AbsoluteCanvasSize.Y, 2000)
+                    sf.CanvasPosition = Vector2.new(0, maxY)
+                end)
+                return true
+            end
+        end
+    end
+    return false
+end
+
+local function findWorthinessTextBox(items)
+    local anchorY = nil
+    for _, it in ipairs(items) do
+        if textMatchesAny(it.texts, { "worthiness", "at least or exactly", "giá trị xứng đáng", "ít nhất" }) then
+            anchorY = it.y
+            break
+        end
+    end
+
+    local bestNear, minDy = nil, 99999
+    for _, inst in ipairs(playerGui:GetDescendants()) do
+        if inst:IsA("TextBox") and isGuiVisible(inst) then
+            local ph = string.lower(stripRichText(inst.PlaceholderText or ""))
+            local isSearch = string.find(ph, "search", 1, true) or string.find(ph, "tìm kiếm", 1, true)
+            if not isSearch then
+                if string.find(ph, "150", 1, true)
+                    or string.find(ph, "0-400", 1, true)
+                    or string.find(ph, "e.g.", 1, true)
+                    or string.find(ph, "worthiness", 1, true) then
+                    return inst
+                end
+                if anchorY then
+                    local cy = inst.AbsolutePosition.Y + inst.AbsoluteSize.Y * 0.5
+                    local dy = math.abs(cy - anchorY)
+                    if dy <= 130 and dy < minDy then
+                        minDy = dy
+                        bestNear = inst
+                    end
+                end
+            end
+        end
+    end
+
+    return bestNear
+end
+
+local function fillTextBoxValue(tb, valueStr)
+    if not tb or not tb.Parent then return false end
+    local ok = pcall(function()
+        tb:CaptureFocus()
+        task.wait(0.08)
+        tb.Text = valueStr
+        task.wait(0.08)
+        tb:ReleaseFocus(true)
+        task.wait(0.05)
+        if tb.Text ~= valueStr then
+            tb.Text = valueStr
+        end
+    end)
+    return ok
+end
+
+-- Tìm danh sách ô unit (slot) đang hiển thị bên trong khung Collection
 local function findUnitSlots()
     local slots = {}
     local ownerScroll = nil
@@ -642,6 +691,8 @@ local function findUnitSlots()
             end
 
             if not isFilterList then
+                local sfPos = sf.AbsolutePosition
+                local sfSz = sf.AbsoluteSize
                 local localCards = {}
                 local seenBtn = {}
 
@@ -651,6 +702,13 @@ local function findUnitSlots()
                     local pos = btn.AbsolutePosition
                     if sz.X < 40 or sz.Y < 40 or sz.X > 230 or sz.Y > 230 then return end
                     if pos.Y >= hotbarLimitY then return end
+
+                    -- Đảm bảo tâm thẻ nằm trong vùng nhìn thấy của ScrollingFrame
+                    local cx = pos.X + sz.X * 0.5
+                    local cy = pos.Y + sz.Y * 0.5
+                    if cx < sfPos.X or cx > sfPos.X + sfSz.X or cy < sfPos.Y or cy > sfPos.Y + sfSz.Y then
+                        return
+                    end
 
                     local btnTexts = getObjTexts(btn)
                     if textMatchesExact(btnTexts, { "chọn", "select", "equip", "hủy", "cancel", "apply", "clear" }) then
@@ -1221,12 +1279,19 @@ local function applyWorthinessFilter(targetVal)
     return true, nil
 end
 
--- CHỈ bấm thẳng Slot #1 để vào Stat Potential, không bấm nút Select
+-- Bấm thẳng Slot #1 để vào Stat Potential; kiểm tra trực tiếp unit đã vào trước khi thử lại
 local function pickFirstSlotInCollection()
+    if hasLoadedUnitOnStatPotential(scanVisibleLabels()) then
+        return true, nil
+    end
+
     setStatus("Đang chờ danh sách Slot #1 tải...")
 
     local slots, ownerScroll = nil, nil
     waitUntil(function()
+        if hasLoadedUnitOnStatPotential(scanVisibleLabels()) then
+            return true
+        end
         local s, sf = findUnitSlots()
         if #s > 0 then
             slots = s
@@ -1234,7 +1299,11 @@ local function pickFirstSlotInCollection()
             return true
         end
         return false
-    end, 3.5, 0.25)
+    end, 3.5, 0.20)
+
+    if hasLoadedUnitOnStatPotential(scanVisibleLabels()) then
+        return true, nil
+    end
 
     if (not slots) or #slots == 0 then
         return false, "Không còn unit nào ở Slot #1"
@@ -1248,8 +1317,18 @@ local function pickFirstSlotInCollection()
     end
 
     for attempt = 1, 2 do
+        if hasLoadedUnitOnStatPotential(scanVisibleLabels()) then
+            addLog("Đã vào bảng chỉ số với unit mới.")
+            task.wait(0.20)
+            return true, nil
+        end
+
         local curSlots = findUnitSlots()
         if #curSlots == 0 then
+            if hasLoadedUnitOnStatPotential(scanVisibleLabels()) then
+                task.wait(0.20)
+                return true, nil
+            end
             return false, "Không còn unit nào ở Slot #1"
         end
 
@@ -1258,29 +1337,55 @@ local function pickFirstSlotInCollection()
         clickButtonTouch(curSlots[1])
 
         local loadedUnit = waitUntil(function()
-            local nowItems = scanVisibleLabels()
-            return isStatPotentialScreen(nowItems) and (not hasNoUnitSelected(nowItems))
-        end, 1.8, 0.15)
+            return hasLoadedUnitOnStatPotential(scanVisibleLabels())
+        end, 1.5, 0.15)
 
         if loadedUnit then
-            task.wait(0.25)
+            addLog("Đã chọn xong Slot #1 -> sẵn sàng quay.")
+            task.wait(0.20)
             return true, nil
         end
 
-        -- Dự phòng: nếu bấm TOUCH chưa đóng Collection, thử bắn thêm SIGNAL vào chính Slot #1
+        -- Chỉ dự phòng nếu Collection vẫn đang hiện trên màn hình
         local stillItems = scanVisibleLabels()
         if isCollectionOpen(stillItems) and curSlots[1] and curSlots[1].Parent then
-            addLog("Thử bắn thêm SIGNAL vào Slot #1")
+            addLog("Collection vẫn mở -> thử bắn thêm SIGNAL vào Slot #1")
             clickButtonSignal(curSlots[1])
             local loadedAfterSignal = waitUntil(function()
-                local nowItems = scanVisibleLabels()
-                return isStatPotentialScreen(nowItems) and (not hasNoUnitSelected(nowItems))
-            end, 1.2, 0.15)
+                return hasLoadedUnitOnStatPotential(scanVisibleLabels())
+            end, 1.1, 0.15)
             if loadedAfterSignal then
-                task.wait(0.25)
+                task.wait(0.20)
                 return true, nil
             end
         end
+
+        -- Dự phòng cuối ở lần 2 nếu Collection vẫn mở và hiện nút Select/Chọn
+        if attempt == 2 then
+            local checkEnd = scanVisibleLabels()
+            if hasLoadedUnitOnStatPotential(checkEnd) then
+                task.wait(0.20)
+                return true, nil
+            end
+            if isCollectionOpen(checkEnd) then
+                local btnSel = findButtonStrict(checkEnd, { "chọn", "select" }, nil, nil, 10)
+                if btnSel then
+                    addLog("Dự phòng: bấm nút Select vì Collection chưa tự đóng")
+                    clickButtonTouch(btnSel)
+                    local loadedAfterSel = waitUntil(function()
+                        return hasLoadedUnitOnStatPotential(scanVisibleLabels())
+                    end, 1.2, 0.15)
+                    if loadedAfterSel then
+                        task.wait(0.20)
+                        return true, nil
+                    end
+                end
+            end
+        end
+    end
+
+    if hasLoadedUnitOnStatPotential(scanVisibleLabels()) then
+        return true, nil
     end
 
     return false, "Đã bấm Slot #1 nhưng chưa vào được bảng chỉ số"
@@ -1373,7 +1478,7 @@ btnTestRead.MouseButton1Click:Connect(function()
         btnDU and "OK" or "X"
     )
     setStatus(msg)
-    addLog(msg .. " | Nút quay: " .. rollTxt)
+    addLog(msg .. " | Nút quay: " .. rollTxt .. " | UnitLoaded: " .. tostring(hasLoadedUnitOnStatPotential(items)))
 end)
 
 btnTestFilter.MouseButton1Click:Connect(function()
@@ -1437,7 +1542,7 @@ btnToggleRun.MouseButton1Click:Connect(function()
             if not isRunning then return end
             if okInit then
                 filterApplied = true
-                addLog("Hoàn tất lọc đầu tiên -> kiểm tra unit ở Slot #1.")
+                addLog("Hoàn tất lọc đầu tiên -> bắt đầu kiểm tra unit ở Slot #1.")
             else
                 stopLoop("Dừng ở bước lọc đầu tiên: " .. tostring(errInit))
                 return
@@ -1490,7 +1595,7 @@ btnToggleRun.MouseButton1Click:Connect(function()
                 continue
             end
 
-            if hasNoUnitSelected(items) then
+            if (not hasLoadedUnitOnStatPotential(items)) and hasNoUnitSelected(items) then
                 addLog("Chưa có unit nào được chọn -> Mở chọn Slot #1.")
                 if not handleSwitch("Chưa chọn unit") then break end
                 continue
