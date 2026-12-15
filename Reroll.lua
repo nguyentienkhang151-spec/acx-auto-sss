@@ -1,5 +1,6 @@
 -- AUTO STAT REROLL - ANIME CRUSADERS X (Luau)
--- Fix bấm nhầm "Roll Chance" ở TOUCH | Fix khớp nhầm "Chọn một đơn vị" | Tự dự phòng TOUCH cho Slot #1
+-- Fix TOUCH dừng ở 0% (chờ tải CollectionUnitFrame + thử lại mở Bộ sưu tập)
+-- Fix SIGNAL bỏ qua Slot #1 / bấm nhầm Equip (luôn dùng TOUCH + SendMouseMoveEvent cho Slot #1, bỏ từ khóa "equip")
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -27,12 +28,12 @@ local cfg = {
     rollDelay = 0.70,        -- Nghỉ giữa mỗi lượt quay (giây)
     confirmDelay = 0.65,     -- Chờ sau khi bấm Chuyển đổi rồi mới bấm Xác nhận (giây)
     switchDelay = 0.75,      -- Chờ giữa các bước đổi unit (giây)
-    filterDelay = 0.60,      -- Chờ giữa các bước mở Filters -> điền 100 -> Apply (giây)
+    filterDelay = 0.65,      -- Chờ giữa các bước mở Filters -> điền 100 -> Apply (giây)
     maxStall = 3,            -- Số lần màn hình không đổi liên tiếp trước khi đổi unit
     autoSwitch = true,       -- Tự đổi sang Slot #1 khi không quay / chuyển đổi được nữa
     autoFilter = true,       -- Chạy lọc Worthiness đầu tiên khi bắt đầu
     useSelectBtn = true,     -- Bấm thêm nút Chọn (Select) sau khi bấm Slot #1
-    clickMode = "SIGNAL",    -- "SIGNAL" hoặc "TOUCH" (riêng Slot #1 tự dự phòng TOUCH nếu SIGNAL chưa chọn được)
+    clickMode = "SIGNAL",    -- "SIGNAL" hoặc "TOUCH" (riêng thẻ Slot #1 luôn dùng TOUCH ổn định)
     targetDmg = true,        -- Săn SSS ở dòng Damage / Sát thương
     targetSpa = true,        -- Săn SSS ở dòng SPA / Speed
     targetRng = true,        -- Săn SSS ở dòng Range / Phạm vi
@@ -109,7 +110,6 @@ local function findEnclosingButton(obj, cx, cy)
         cur = cur.Parent
     end
 
-    -- Dự phòng cho trường hợp nút bấm là lớp trong suốt nằm phủ lên nhãn chữ
     if cx and cy then
         local rootGui = obj:FindFirstAncestorOfClass("ScreenGui") or playerGui
         local bestBtn, bestArea = nil, math.huge
@@ -179,9 +179,7 @@ local function scanVisibleLabels()
     return items
 end
 
--- Tìm nút ưu tiên khớp chính xác tên nút trước, tránh khớp nhầm chuỗi phụ như "Roll Chance" hay "Chọn một đơn vị"
 local function findButtonStrict(items, exactWords, fallbackKeywords, excludeWords, maxLen)
-    -- 1. Ưu tiên khớp chính xác hoàn toàn (ví dụ: "Reroll", "Quay lại", "Chọn", "Select", "Apply")
     if exactWords and #exactWords > 0 then
         for _, it in ipairs(items) do
             if textMatchesExact(it.texts, exactWords) then
@@ -191,7 +189,6 @@ local function findButtonStrict(items, exactWords, fallbackKeywords, excludeWord
         end
     end
 
-    -- 2. Khớp theo từ khóa có lọc loại trừ và giới hạn độ dài chữ
     if fallbackKeywords and #fallbackKeywords > 0 then
         for _, it in ipairs(items) do
             local blocked = excludeWords and textMatchesAny(it.texts, excludeWords)
@@ -242,14 +239,14 @@ local function findConfirmButton(items)
     )
 end
 
+-- CHỈ khớp đúng "Chọn" / "Select" (đã bỏ "equip" để không bấm nhầm nút Equip unit)
 local function findCollectionSelectButton(items)
-    -- Bắt buộc khớp chính xác "Chọn" / "Select" / "Equip" để không dính "Chọn một đơn vị" hay "Select a Unit"
     return findButtonStrict(
         items,
-        { "chọn", "select", "equip" },
+        { "chọn", "select" },
         nil,
         nil,
-        12
+        10
     )
 end
 
@@ -275,31 +272,31 @@ local function fireConnAsync(conn)
     end)
 end
 
+-- Di chuyển con trỏ ảo tới tâm nút rồi mới bấm để ăn ổn định cả trên danh sách cuộn
 local function clickButtonTouch(btn)
+    if not btn or not btn.Parent then return false end
     local ok = pcall(function()
         local inset = GuiService:GetGuiInset()
         local cx = btn.AbsolutePosition.X + btn.AbsoluteSize.X * 0.5 + inset.X
         local cy = btn.AbsolutePosition.Y + btn.AbsoluteSize.Y * 0.5 + inset.Y
+        pcall(function()
+            VirtualInputManager:SendMouseMoveEvent(cx, cy, game)
+        end)
+        task.wait(0.04)
         VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, true, game, 1)
-        task.wait(0.06)
+        task.wait(0.07)
         VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, false, game, 1)
     end)
     return ok
 end
 
-local function clickButton(btn, forceTouch, includeDownUp)
+local function clickButtonSignal(btn)
     if not btn or not btn.Parent then return false end
-    if forceTouch or cfg.clickMode == "TOUCH" then
-        return clickButtonTouch(btn)
-    end
-
     local fired = false
     local seenFn = {}
 
     if type(getconnections) == "function" then
-        local events = includeDownUp
-            and { "MouseButton1Down", "MouseButton1Up", "Activated", "MouseButton1Click" }
-            or { "Activated", "MouseButton1Click" }
+        local events = { "Activated", "MouseButton1Click" }
         for _, evName in ipairs(events) do
             local okConns, conns = pcall(function()
                 return getconnections(btn[evName])
@@ -326,11 +323,31 @@ local function clickButton(btn, forceTouch, includeDownUp)
         fired = true
     end
 
-    if not fired then
+    return fired
+end
+
+local function clickButton(btn, forceMode)
+    if not btn or not btn.Parent then return false end
+    local mode = forceMode or cfg.clickMode
+    if mode == "TOUCH" then
         return clickButtonTouch(btn)
     end
+    local ok = clickButtonSignal(btn)
+    if not ok then
+        return clickButtonTouch(btn)
+    end
+    return true
+end
 
-    return fired
+local function waitUntil(conditionFn, timeoutSec, stepSec)
+    local deadline = os.clock() + (timeoutSec or 1.5)
+    local interval = stepSec or 0.15
+    while os.clock() < deadline do
+        local res = conditionFn()
+        if res then return res end
+        task.wait(interval)
+    end
+    return conditionFn()
 end
 
 -- ==================== NHẬN DIỆN MÀN HÌNH & LỌC WORTHINESS ====================
@@ -347,15 +364,17 @@ end
 
 local function isCollectionOpen(items)
     if isFiltersModalOpen(items) then return false end
-    local hasSelect = findCollectionSelectButton(items) ~= nil
-    local hasHeaderOrFilter = false
+    local hasPickerBtn = (findCollectionSelectButton(items) ~= nil)
+        or (findButtonStrict(items, { "hủy", "cancel" }, nil, nil, 10) ~= nil)
+        or (findButtonStrict(items, { "filters" }, { "filters" }, nil, 16) ~= nil)
+    if not hasPickerBtn then return false end
+
     for _, it in ipairs(items) do
         if textMatchesAny(it.texts, { "bộ sưu tập", "collection", "filters", "mỹ phẩm", "cosmetics" }) then
-            hasHeaderOrFilter = true
-            break
+            return true
         end
     end
-    return hasSelect and hasHeaderOrFilter
+    return false
 end
 
 local function isStatPotentialScreen(items)
@@ -615,16 +634,16 @@ local function buildSignature(items, pct, hasTarget)
     return tostring(pct or "NA") .. "#" .. (hasTarget and "1" or "0") .. "#" .. table.concat(parts, "|")
 end
 
--- Tìm danh sách ô unit (slot) trong bảng Bộ sưu tập / Collection (hỗ trợ cả Button làm cha và Button phủ bên trong Frame)
+-- Tìm danh sách ô unit (slot) trong Bộ sưu tập và trả kèm ScrollingFrame chứa nó để cuộn về đầu
 local function findUnitSlots()
     local slots = {}
+    local ownerScroll = nil
     local cam = workspace.CurrentCamera
     local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
     local hotbarLimitY = vp.Y * 0.80
 
     for _, sf in ipairs(playerGui:GetDescendants()) do
         if sf:IsA("ScrollingFrame") and isGuiVisible(sf) and sf.AbsoluteSize.X >= 140 and sf.AbsoluteSize.Y >= 90 then
-            -- Bỏ qua ScrollingFrame của bảng Filters
             local isFilterList = false
             for _, d in ipairs(sf:GetDescendants()) do
                 if d:IsA("TextLabel") then
@@ -644,25 +663,26 @@ local function findUnitSlots()
                     if (not btn) or seenBtn[btn] or (not isGuiVisible(btn)) then return end
                     local sz = btn.AbsoluteSize
                     local pos = btn.AbsolutePosition
-                    if sz.X < 42 or sz.Y < 42 or sz.X > 220 or sz.Y > 220 then return end
+                    if sz.X < 40 or sz.Y < 40 or sz.X > 230 or sz.Y > 230 then return end
                     if pos.Y >= hotbarLimitY then return end
 
-                    -- Bỏ qua các nút điều hướng nếu lọt vào
                     local btnTexts = getObjTexts(btn)
-                    if textMatchesExact(btnTexts, { "chọn", "select", "hủy", "cancel", "apply", "clear" }) then
+                    if textMatchesExact(btnTexts, { "chọn", "select", "equip", "hủy", "cancel", "apply", "clear" }) then
                         return
                     end
 
-                    local hasCardHint = false
-                    for _, child in ipairs(containerObj:GetDescendants()) do
-                        if child:IsA("TextLabel") then
-                            local low = string.lower(stripRichText(child.Text))
-                            if string.find(low, "lvl", 1, true) or string.find(low, "lv", 1, true) then
+                    local hasCardHint = (btn.Name == "CollectionUnitFrame")
+                    if not hasCardHint then
+                        for _, child in ipairs(containerObj:GetDescendants()) do
+                            if child:IsA("TextLabel") then
+                                local low = string.lower(stripRichText(child.Text))
+                                if string.find(low, "lvl", 1, true) or string.find(low, "lv", 1, true) then
+                                    hasCardHint = true
+                                    break
+                                end
+                            elseif child:IsA("ViewportFrame") or child:IsA("ImageLabel") then
                                 hasCardHint = true
-                                break
                             end
-                        elseif child:IsA("ViewportFrame") or child:IsA("ImageLabel") then
-                            hasCardHint = true
                         end
                     end
 
@@ -676,7 +696,6 @@ local function findUnitSlots()
                     if child:IsA("GuiButton") then
                         tryAddCardButton(child, child)
                     elseif child:IsA("GuiObject") and isGuiVisible(child) then
-                        -- Trường hợp thẻ là Frame bọc ngoài và nút bấm là GuiButton con bên trong
                         local bestInnerBtn, bestArea = nil, 0
                         for _, desc in ipairs(child:GetDescendants()) do
                             if desc:IsA("GuiButton") and isGuiVisible(desc) then
@@ -693,7 +712,6 @@ local function findUnitSlots()
                     end
                 end
 
-                -- Quét sâu thêm nếu các thẻ nằm lồng trong 1 Frame con (Container/Grid)
                 if #localCards == 0 then
                     for _, desc in ipairs(sf:GetDescendants()) do
                         if desc:IsA("GuiButton") then
@@ -704,6 +722,7 @@ local function findUnitSlots()
 
                 if #localCards > #slots then
                     slots = localCards
+                    ownerScroll = sf
                 end
             end
         end
@@ -718,7 +737,7 @@ local function findUnitSlots()
         return a.AbsolutePosition.X < b.AbsolutePosition.X
     end)
 
-    return slots
+    return slots, ownerScroll
 end
 
 -- ==================== TẠO UI NỔI TRONG GAME ====================
@@ -758,7 +777,7 @@ local fabBtn = makeBtn(screenGui, "BOT", Color3.fromRGB(109, 40, 217), UDim2.new
 addCorner(fabBtn, 24)
 fabBtn.Visible = false
 
--- Khung chính (gọn và luôn nằm gọn trong vùng hiển thị, không bị cắt hàng dưới)
+-- Khung chính
 local mainFrame = Instance.new("Frame")
 mainFrame.Size = UDim2.new(0, 304, 0, 316)
 mainFrame.Position = UDim2.new(0, 12, 0, 16)
@@ -1096,26 +1115,36 @@ btnCopyLog.MouseButton1Click:Connect(function()
 end)
 
 -- ==================== MỞ BỘ SƯU TẬP, LỌC WORTHINESS & CHỌN SLOT #1 ====================
-local function openCollectionFromStatScreen(items)
-    local btnDU = findButtonByKeywords(items, DU_KEYWORDS)
-    if not btnDU then
-        return false, "Không thấy nút Click to choose / Đổi unit"
-    end
+local function openCollectionFromStatScreen()
+    -- Chờ nhẹ để hiệu ứng quay vừa xong hoàn tất hẳn
+    task.wait(0.30)
 
-    clickButton(btnDU, false, false)
-    task.wait(cfg.switchDelay)
+    local tryModes = (cfg.clickMode == "SIGNAL") and { "SIGNAL", "TOUCH", "TOUCH" } or { "TOUCH", "SIGNAL", "TOUCH" }
+    for attempt, mode in ipairs(tryModes) do
+        local items = scanVisibleLabels()
+        if isCollectionOpen(items) or isFiltersModalOpen(items) then
+            return true, nil
+        end
 
-    local afterItems = scanVisibleLabels()
-    if not isCollectionOpen(afterItems) and (not isFiltersModalOpen(afterItems)) then
-        local btnDU2 = findButtonByKeywords(afterItems, DU_KEYWORDS)
-        if btnDU2 then
-            addLog("SIGNAL chưa mở Bộ sưu tập -> thử bấm lại bằng TOUCH")
-            clickButton(btnDU2, true, false)
-            task.wait(cfg.switchDelay)
+        local btnDU = findButtonByKeywords(items, DU_KEYWORDS)
+        if not btnDU then
+            return false, "Không thấy nút Click to change / Đổi unit"
+        end
+
+        addLog("Mở Bộ sưu tập (lần " .. attempt .. " - " .. mode .. ")")
+        clickButton(btnDU, mode)
+
+        local opened = waitUntil(function()
+            local nowItems = scanVisibleLabels()
+            return isCollectionOpen(nowItems) or isFiltersModalOpen(nowItems)
+        end, math.max(1.4, cfg.switchDelay + 0.6), 0.15)
+
+        if opened then
+            return true, nil
         end
     end
 
-    return true, nil
+    return false, "Bấm Đổi unit nhưng Bộ sưu tập không mở"
 end
 
 local function applyWorthinessFilter(targetVal)
@@ -1123,48 +1152,59 @@ local function applyWorthinessFilter(targetVal)
     local items = scanVisibleLabels()
 
     if not isFiltersModalOpen(items) then
-        -- Trong Bộ sưu tập nút là "Filters" hoặc "Filters (1)"; tránh bấm nhầm "Filter" của Stat Potential
-        local btnFilter = findButtonStrict(items, { "filters" }, { "filters" }, nil, 16)
-        if (not btnFilter) and isCollectionOpen(items) then
-            btnFilter = findButtonStrict(items, { "filter", "bộ lọc" }, { "bộ lọc" }, nil, 16)
-        end
-        if not btnFilter then
-            addLog("Không thấy nút Filters trong Bộ sưu tập.")
-            return false, "Không thấy nút Filters"
-        end
+        local tryModes = (cfg.clickMode == "SIGNAL") and { "SIGNAL", "TOUCH" } or { "TOUCH", "SIGNAL" }
+        local opened = false
 
-        setStatus("Đang mở Filters để lọc Worthiness >= " .. valStr .. "%...")
-        addLog("Bấm nút Filters")
-        clickButton(btnFilter, false, false)
-        task.wait(cfg.filterDelay)
-
-        local checkItems = scanVisibleLabels()
-        if not isFiltersModalOpen(checkItems) then
-            local btnFilter2 = findButtonStrict(checkItems, { "filters" }, { "filters" }, nil, 16)
-            if btnFilter2 then
-                clickButton(btnFilter2, true, false)
-                task.wait(cfg.filterDelay)
+        for _, mode in ipairs(tryModes) do
+            local curItems = scanVisibleLabels()
+            if isFiltersModalOpen(curItems) then
+                opened = true
+                break
             end
+
+            local btnFilter = findButtonStrict(curItems, { "filters" }, { "filters" }, nil, 16)
+            if (not btnFilter) and isCollectionOpen(curItems) then
+                btnFilter = findButtonStrict(curItems, { "filter", "bộ lọc" }, { "bộ lọc" }, nil, 16)
+            end
+            if not btnFilter then
+                return false, "Không thấy nút Filters trong Bộ sưu tập"
+            end
+
+            setStatus("Đang mở Filters (" .. mode .. ")...")
+            addLog("Bấm nút Filters (" .. mode .. ")")
+            clickButton(btnFilter, mode)
+
+            opened = waitUntil(function()
+                return isFiltersModalOpen(scanVisibleLabels())
+            end, math.max(1.5, cfg.filterDelay + 0.8), 0.15)
+
+            if opened then break end
+        end
+
+        if not opened then
+            return false, "Bấm Filters nhưng bảng lọc không mở"
         end
     end
 
-    scrollFiltersToBottom()
-    task.wait(0.2)
+    task.wait(0.25)
+
+    -- Cuộn xuống cuối và chờ ô Worthiness hiện ra (chịu được lag khi nhiều acc)
+    local tbWorth = waitUntil(function()
+        scrollFiltersToBottom()
+        local fItems = scanVisibleLabels()
+        return findWorthinessTextBox(fItems)
+    end, 2.0, 0.20)
 
     local filterItems = scanVisibleLabels()
-
-    -- Chỉ bấm "At least" nếu nút chưa sáng xanh
     local btnAtLeast = findButtonStrict(filterItems, { "at least", "ít nhất", "tối thiểu" }, { "at least", "ít nhất" }, nil, 16)
     if btnAtLeast and (not isButtonGreenActive(btnAtLeast)) then
         addLog("Chọn chế độ At least")
-        clickButton(btnAtLeast, false, false)
+        clickButton(btnAtLeast, cfg.clickMode)
         task.wait(0.2)
     end
 
-    local tbWorth = findWorthinessTextBox(filterItems)
     if not tbWorth then
-        addLog("Không tìm thấy ô nhập Worthiness trong Filters.")
-        return false, "Không thấy ô nhập Worthiness"
+        return false, "Không thấy ô nhập Worthiness trong Filters"
     end
 
     setStatus("Đang điền " .. valStr .. " vào ô Worthiness...")
@@ -1172,94 +1212,108 @@ local function applyWorthinessFilter(targetVal)
     fillTextBoxValue(tbWorth, valStr)
     task.wait(0.25)
 
-    local afterItems = scanVisibleLabels()
-    local btnApply = findButtonStrict(afterItems, { "apply", "áp dụng" }, nil, nil, 15)
-    if not btnApply then
-        addLog("Không thấy nút Apply sau khi điền Worthiness.")
-        return false, "Không thấy nút Apply"
-    end
-
-    addLog("Bấm Apply bộ lọc Worthiness >= " .. valStr .. "%")
-    clickButton(btnApply, false, false)
-    task.wait(cfg.filterDelay)
-
-    local postApply = scanVisibleLabels()
-    if isFiltersModalOpen(postApply) then
-        local btnApply2 = findButtonStrict(postApply, { "apply", "áp dụng" }, nil, nil, 15)
-        if btnApply2 then
-            clickButton(btnApply2, true, false)
-            task.wait(cfg.filterDelay)
+    -- Bấm Apply và chờ bảng Filters đóng lại (tránh bấm đúp khi lag)
+    local applyModes = (cfg.clickMode == "SIGNAL") and { "SIGNAL", "TOUCH" } or { "TOUCH", "SIGNAL" }
+    local closed = false
+    for _, mode in ipairs(applyModes) do
+        local afterItems = scanVisibleLabels()
+        if not isFiltersModalOpen(afterItems) then
+            closed = true
+            break
         end
+        local btnApply = findButtonStrict(afterItems, { "apply", "áp dụng" }, nil, nil, 15)
+        if not btnApply then
+            return false, "Không thấy nút Apply sau khi điền Worthiness"
+        end
+        addLog("Bấm Apply bộ lọc >= " .. valStr .. "% (" .. mode .. ")")
+        clickButton(btnApply, mode)
+
+        closed = waitUntil(function()
+            return not isFiltersModalOpen(scanVisibleLabels())
+        end, math.max(1.5, cfg.filterDelay + 0.8), 0.15)
+
+        if closed then break end
     end
 
     return true, nil
 end
 
 local function pickFirstSlotInCollection()
-    -- Chờ nhẹ để danh sách unit sau khi Apply lọc cập nhật xong
-    task.wait(0.35)
-    setStatus("Đang chọn Slot #1...")
+    setStatus("Đang chờ danh sách Slot #1 tải...")
 
-    local slots = findUnitSlots()
-    if #slots == 0 then
-        return false, "Không còn unit nào ở Slot #1"
+    -- Chờ danh sách thẻ CollectionUnitFrame tải xong (tối đa 3.5 giây để không dừng oan lúc lag)
+    local slots, ownerScroll = nil, nil
+    waitUntil(function()
+        local s, sf = findUnitSlots()
+        if #s > 0 then
+            slots = s
+            ownerScroll = sf
+            return true
+        end
+        return false
+    end, 3.5, 0.25)
+
+    if (not slots) or #slots == 0 then
+        return false, "Không còn unit nào ở Slot #1 (đã chờ tải xong)"
     end
 
-    -- Lần 1: bấm Slot #1 theo chế độ đang chọn (SIGNAL kèm Down/Up để ăn thẻ unit)
-    addLog("Bấm Slot #1 (" .. slots[1].Name .. ") bằng " .. cfg.clickMode)
-    clickButton(slots[1], false, true)
-    task.wait(0.45)
-
-    if cfg.useSelectBtn then
-        local invItems = scanVisibleLabels()
-        local btnSel = findCollectionSelectButton(invItems)
-        if btnSel then
-            addLog("Bấm nút Chọn / Select")
-            clickButton(btnSel, false, false)
-            task.wait(cfg.switchDelay)
+    -- Cuộn danh sách về đầu để Slot #1 nằm gọn trong khung nhìn trước khi bấm TOUCH
+    if ownerScroll then
+        pcall(function()
+            ownerScroll.CanvasPosition = Vector2.new(0, 0)
+        end)
+        task.wait(0.20)
+        slots = findUnitSlots()
+        if #slots == 0 then
+            return false, "Không còn unit nào ở Slot #1"
         end
     end
 
-    -- Kiểm tra: nếu vẫn đang ở Bộ sưu tập HOẶC quay về mà vẫn "Chưa chọn đơn vị nào" -> tự thử lại bằng TOUCH
-    local checkItems = scanVisibleLabels()
-    if isCollectionOpen(checkItems) then
-        addLog("SIGNAL chưa chọn được Slot #1 -> tự thử lại bằng TOUCH")
-        local slots2 = findUnitSlots()
-        if #slots2 > 0 then
-            clickButton(slots2[1], true, false)
-            task.wait(0.45)
+    -- Thử tối đa 2 lần: LUÔN bấm thẻ Slot #1 bằng TOUCH (vì CollectionUnitFrame không ăn SIGNAL), rồi mới bấm nút Chọn / Select
+    for attempt = 1, 2 do
+        local curSlots = findUnitSlots()
+        if #curSlots == 0 then
+            return false, "Không còn unit nào ở Slot #1"
         end
+
+        setStatus("Đang bấm Slot #1 (lần " .. attempt .. ")...")
+        addLog("Bấm Slot #1 (" .. curSlots[1].Name .. ") bằng TOUCH [lần " .. attempt .. "]")
+        clickButtonTouch(curSlots[1])
+        task.wait(0.45)
+
         if cfg.useSelectBtn then
-            local invItems2 = scanVisibleLabels()
-            local btnSel2 = findCollectionSelectButton(invItems2)
-            if btnSel2 then
-                clickButton(btnSel2, true, false)
-                task.wait(cfg.switchDelay)
+            local invItems = scanVisibleLabels()
+            local btnSel = findCollectionSelectButton(invItems)
+            if not btnSel then
+                return false, "Không thấy nút Chọn / Select (đã chặn bấm nhầm Equip)"
             end
+
+            local selMode = (attempt == 1) and cfg.clickMode or "TOUCH"
+            addLog("Bấm nút Chọn / Select (" .. selMode .. ")")
+            clickButton(btnSel, selMode)
         end
-    elseif hasNoUnitSelected(checkItems) then
-        -- Trường hợp bấm nút Chọn khi chưa chọn được unit khiến bảng đóng lại -> mở lại và chọn bằng TOUCH
-        addLog("Chưa nhận unit từ Slot #1 -> mở lại Bộ sưu tập và bấm bằng TOUCH")
-        local okReopen = openCollectionFromStatScreen(checkItems)
-        if okReopen then
+
+        -- Chờ quay lại màn hình Stat Potential và đã nhận unit
+        local loadedUnit = waitUntil(function()
+            local nowItems = scanVisibleLabels()
+            return isStatPotentialScreen(nowItems) and (not hasNoUnitSelected(nowItems))
+        end, 1.8, 0.20)
+
+        if loadedUnit then
+            return true, nil
+        end
+
+        -- Nếu bảng đóng nhưng vẫn "Chưa chọn đơn vị nào", mở lại Bộ sưu tập để thử lại lần 2
+        local afterItems = scanVisibleLabels()
+        if (not isCollectionOpen(afterItems)) and hasNoUnitSelected(afterItems) and attempt == 1 then
+            addLog("Chưa nhận unit từ Slot #1 -> mở lại Bộ sưu tập thử lần 2")
+            local okReopen = openCollectionFromStatScreen()
+            if not okReopen then break end
             task.wait(0.35)
-            local slots3 = findUnitSlots()
-            if #slots3 > 0 then
-                clickButton(slots3[1], true, false)
-                task.wait(0.45)
-                if cfg.useSelectBtn then
-                    local invItems3 = scanVisibleLabels()
-                    local btnSel3 = findCollectionSelectButton(invItems3)
-                    if btnSel3 then
-                        clickButton(btnSel3, true, false)
-                        task.wait(cfg.switchDelay)
-                    end
-                end
-            end
         end
     end
 
-    return true, nil
+    return false, "Không chọn được unit ở Slot #1"
 end
 
 local function runInitialFilterAndPickFirst()
@@ -1271,8 +1325,7 @@ local function runInitialFilterAndPickFirst()
         addLog("Đang ở Bộ sưu tập -> tiến hành mở Filters.")
     else
         setStatus("Mở Bộ sưu tập để lọc Worthiness đầu tiên...")
-        addLog("Bước đầu: mở Bộ sưu tập")
-        local okOpen, errOpen = openCollectionFromStatScreen(items)
+        local okOpen, errOpen = openCollectionFromStatScreen()
         if not okOpen then
             return false, errOpen
         end
@@ -1297,7 +1350,7 @@ local function switchToFirstSlot(reason, shouldApplyFilter)
     addLog("Đổi unit (" .. reason .. ")")
 
     if not isCollectionOpen(items) and (not isFiltersModalOpen(items)) then
-        local okOpen, errOpen = openCollectionFromStatScreen(items)
+        local okOpen, errOpen = openCollectionFromStatScreen()
         if not okOpen then
             return false, errOpen, false
         end
@@ -1403,7 +1456,7 @@ btnToggleRun.MouseButton1Click:Connect(function()
         local rollStall = 0
         local convertStall = 0
         local emptySwitchStreak = 0
-        local didProgressOnUnit = false
+        local unitActionCount = 0
         local filterApplied = false
         local lastSig = nil
         local lastAct = nil
@@ -1427,8 +1480,9 @@ btnToggleRun.MouseButton1Click:Connect(function()
                 return false
             end
 
-            if didProgressOnUnit then
-                emptySwitchStreak = 1
+            -- Nếu unit hiện tại đã quay hoặc chuyển đổi ít nhất 1 lần thì reset bộ đếm đổi rỗng
+            if unitActionCount > 0 then
+                emptySwitchStreak = 0
             else
                 emptySwitchStreak = emptySwitchStreak + 1
             end
@@ -1448,7 +1502,7 @@ btnToggleRun.MouseButton1Click:Connect(function()
             end
 
             switchCount = switchCount + 1
-            didProgressOnUnit = false
+            unitActionCount = 0
             rollStall = 0
             convertStall = 0
             lastSig = nil
@@ -1495,8 +1549,7 @@ btnToggleRun.MouseButton1Click:Connect(function()
                     end
                 else
                     if lastAct == "CONVERT" then
-                        didProgressOnUnit = true
-                        emptySwitchStreak = 0
+                        unitActionCount = unitActionCount + 1
                     end
                     convertStall = 0
                 end
@@ -1514,7 +1567,7 @@ btnToggleRun.MouseButton1Click:Connect(function()
                 local matchedStr = table.concat(sss.matchedNames, ",")
                 setStatus("Ra SSS [" .. matchedStr .. "] -> Bấm Convert...")
                 addLog("Ra SSS [" .. matchedStr .. "] -> Bấm Convert")
-                clickButton(btnConv, false, false)
+                clickButton(btnConv, cfg.clickMode)
                 task.wait(cfg.confirmDelay)
                 if not isRunning then break end
 
@@ -1523,7 +1576,7 @@ btnToggleRun.MouseButton1Click:Connect(function()
                 if btnConfirm then
                     setStatus("Đang bấm Confirm / Xác nhận...")
                     addLog("Bấm Confirm")
-                    clickButton(btnConfirm, false, false)
+                    clickButton(btnConfirm, cfg.clickMode)
                 else
                     addLog("Chưa thấy nút Confirm sau khi bấm Convert.")
                 end
@@ -1546,10 +1599,6 @@ btnToggleRun.MouseButton1Click:Connect(function()
                     continue
                 end
             else
-                if lastAct == "ROLL" then
-                    didProgressOnUnit = true
-                    emptySwitchStreak = 0
-                end
                 rollStall = 0
             end
 
@@ -1566,9 +1615,10 @@ btnToggleRun.MouseButton1Click:Connect(function()
             convertStall = 0
 
             rollCount = rollCount + 1
+            unitActionCount = unitActionCount + 1
             setStatus("Chạy | %: " .. pct .. "% | Đổi: " .. switchCount .. " | Roll: " .. rollCount)
             addLog("Quay #" .. rollCount .. " [" .. (itRoll and itRoll.primary or "Reroll") .. "] | %: " .. pct .. "%")
-            clickButton(btnRoll, false, false)
+            clickButton(btnRoll, cfg.clickMode)
             task.wait(cfg.rollDelay)
         end
     end)
