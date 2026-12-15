@@ -1,5 +1,6 @@
 -- AUTO STAT REROLL - ANIME CRUSADERS X (Luau)
 -- Fix lỗi nhận nhầm Collection còn mở sau khi bấm Slot #1 (lọc UI ngoài màn hình / trong suốt)
+-- Fix đơ Convert: bấm Convert & Confirm qua TOUCH trong task.spawn + chờ popup Confirm động
 -- Lọc Worthiness >= 100% đầu tiên -> Bấm thẳng Slot #1 -> Tự quay / Convert + Confirm
 
 local Players = game:GetService("Players")
@@ -26,13 +27,13 @@ end)
 local cfg = {
     minPercent = 100,        -- Mốc Worthiness điền vào Filters và điều kiện quay (>= mốc này)
     rollDelay = 0.70,        -- Nghỉ giữa mỗi lượt quay (giây)
-    confirmDelay = 0.65,     -- Chờ sau khi bấm Chuyển đổi rồi mới bấm Xác nhận (giây)
+    confirmDelay = 0.65,     -- Thời gian chờ tối thiểu sau khi bấm Chuyển đổi trước khi bấm Xác nhận (giây)
     switchDelay = 0.75,      -- Chờ giữa các bước đổi unit (giây)
     filterDelay = 0.65,      -- Chờ giữa các bước mở Filters -> điền 100 -> Apply (giây)
     maxStall = 3,            -- Số lần màn hình không đổi liên tiếp trước khi đổi unit
     autoSwitch = true,       -- Tự đổi sang Slot #1 khi không quay / chuyển đổi được nữa
     autoFilter = true,       -- Chạy lọc Worthiness đầu tiên khi bắt đầu
-    clickMode = "SIGNAL",    -- "SIGNAL" hoặc "TOUCH" (riêng thẻ Slot #1 luôn bấm TOUCH ổn định)
+    clickMode = "SIGNAL",    -- "SIGNAL" hoặc "TOUCH" (riêng thẻ Slot #1, Convert & Confirm luôn dùng TOUCH)
     targetDmg = true,        -- Săn SSS ở dòng Damage / Sát thương
     targetSpa = true,        -- Săn SSS ở dòng SPA / Speed
     targetRng = true,        -- Săn SSS ở dòng Range / Phạm vi
@@ -286,9 +287,9 @@ local function clickButtonTouch(btn)
         pcall(function()
             VirtualInputManager:SendMouseMoveEvent(cx, cy, game)
         end)
-        task.wait(0.04)
+        task.wait(0.03)
         VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, true, game, 1)
-        task.wait(0.07)
+        task.wait(0.05)
         VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, false, game, 1)
     end)
     return ok
@@ -340,6 +341,18 @@ local function clickButton(btn, forceMode)
     if not ok then
         return clickButtonTouch(btn)
     end
+    return true
+end
+
+-- Bấm Convert / Confirm qua TOUCH trong luồng riêng để tránh treo/đơ giao diện
+local function clickButtonConvertAsync(btn)
+    if not btn or not btn.Parent then return false end
+    task.spawn(function()
+        local touched = clickButtonTouch(btn)
+        if not touched then
+            clickButtonSignal(btn)
+        end
+    end)
     return true
 end
 
@@ -573,7 +586,6 @@ local function hasNoUnitSelected(items)
     return false
 end
 
--- Nhận diện trực tiếp unit đã vào bảng Stat Potential (kể cả khi chữ ẩn khác chưa kịp tắt)
 local function hasLoadedUnitOnStatPotential(items)
     if not isStatPotentialScreen(items) then return false end
     for _, it in ipairs(items) do
@@ -669,7 +681,6 @@ local function fillTextBoxValue(tb, valueStr)
     return ok
 end
 
--- Tìm danh sách ô unit (slot) đang hiển thị bên trong khung Collection
 local function findUnitSlots()
     local slots = {}
     local ownerScroll = nil
@@ -703,7 +714,6 @@ local function findUnitSlots()
                     if sz.X < 40 or sz.Y < 40 or sz.X > 230 or sz.Y > 230 then return end
                     if pos.Y >= hotbarLimitY then return end
 
-                    -- Đảm bảo tâm thẻ nằm trong vùng nhìn thấy của ScrollingFrame
                     local cx = pos.X + sz.X * 0.5
                     local cy = pos.Y + sz.Y * 0.5
                     if cx < sfPos.X or cx > sfPos.X + sfSz.X or cy < sfPos.Y or cy > sfPos.Y + sfSz.Y then
@@ -1279,7 +1289,6 @@ local function applyWorthinessFilter(targetVal)
     return true, nil
 end
 
--- Bấm thẳng Slot #1 để vào Stat Potential; kiểm tra trực tiếp unit đã vào trước khi thử lại
 local function pickFirstSlotInCollection()
     if hasLoadedUnitOnStatPotential(scanVisibleLabels()) then
         return true, nil
@@ -1346,7 +1355,6 @@ local function pickFirstSlotInCollection()
             return true, nil
         end
 
-        -- Chỉ dự phòng nếu Collection vẫn đang hiện trên màn hình
         local stillItems = scanVisibleLabels()
         if isCollectionOpen(stillItems) and curSlots[1] and curSlots[1].Parent then
             addLog("Collection vẫn mở -> thử bắn thêm SIGNAL vào Slot #1")
@@ -1360,7 +1368,6 @@ local function pickFirstSlotInCollection()
             end
         end
 
-        -- Dự phòng cuối ở lần 2 nếu Collection vẫn mở và hiện nút Select/Chọn
         if attempt == 2 then
             local checkEnd = scanVisibleLabels()
             if hasLoadedUnitOnStatPotential(checkEnd) then
@@ -1612,7 +1619,7 @@ btnToggleRun.MouseButton1Click:Connect(function()
 
             local sig = buildSignature(items, pct, sss.hasTarget)
 
-            -- 1. Có SSS ở dòng đã bật -> Chuyển đổi + Xác nhận
+            -- 1. Có SSS ở dòng đã bật -> Chuyển đổi + Xác nhận (bấm TOUCH không chặn luồng)
             if sss.hasTarget then
                 if lastAct == "CONVERT" and sig == lastSig then
                     convertStall = convertStall + 1
@@ -1639,22 +1646,29 @@ btnToggleRun.MouseButton1Click:Connect(function()
                 rollStall = 0
 
                 local matchedStr = table.concat(sss.matchedNames, ",")
-                setStatus("Ra SSS [" .. matchedStr .. "] -> Bấm Convert...")
-                addLog("Ra SSS [" .. matchedStr .. "] -> Bấm Convert")
-                clickButton(btnConv, cfg.clickMode)
-                task.wait(cfg.confirmDelay)
+                setStatus("Ra SSS [" .. matchedStr .. "] -> Bấm Convert (TOUCH)...")
+                addLog("Ra SSS [" .. matchedStr .. "] -> Bấm Convert (TOUCH)")
+                clickButtonConvertAsync(btnConv)
+
+                if cfg.confirmDelay > 0 then
+                    task.wait(math.min(cfg.confirmDelay, 0.35))
+                end
                 if not isRunning then break end
 
-                local popItems = scanVisibleLabels()
-                local btnConfirm = findConfirmButton(popItems)
+                local btnConfirm = waitUntil(function()
+                    local popItems = scanVisibleLabels()
+                    return findConfirmButton(popItems)
+                end, math.max(cfg.confirmDelay + 0.6, 1.3), 0.12)
+
                 if btnConfirm then
-                    setStatus("Đang bấm Confirm / Xác nhận...")
-                    addLog("Bấm Confirm")
-                    clickButton(btnConfirm, cfg.clickMode)
+                    setStatus("Đang bấm Confirm / Xác nhận (TOUCH)...")
+                    addLog("Bấm Confirm (TOUCH)")
+                    clickButtonConvertAsync(btnConfirm)
                 else
                     addLog("Chưa thấy nút Confirm sau khi bấm Convert.")
                 end
-                task.wait(0.6)
+
+                task.wait(0.45)
                 continue
             end
 
