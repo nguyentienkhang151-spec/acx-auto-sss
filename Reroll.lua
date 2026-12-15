@@ -1,6 +1,5 @@
 -- AUTO STAT REROLL - ANIME CRUSADERS X (Luau)
--- Fix TOUCH dừng ở 0% (chờ tải CollectionUnitFrame + thử lại mở Bộ sưu tập)
--- Fix SIGNAL bỏ qua Slot #1 / bấm nhầm Equip (luôn dùng TOUCH + SendMouseMoveEvent cho Slot #1, bỏ từ khóa "equip")
+-- Lọc Worthiness >= 100% đầu tiên -> Bấm thẳng Slot #1 (không bấm Select) -> Tự quay / Convert + Confirm
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -32,8 +31,7 @@ local cfg = {
     maxStall = 3,            -- Số lần màn hình không đổi liên tiếp trước khi đổi unit
     autoSwitch = true,       -- Tự đổi sang Slot #1 khi không quay / chuyển đổi được nữa
     autoFilter = true,       -- Chạy lọc Worthiness đầu tiên khi bắt đầu
-    useSelectBtn = true,     -- Bấm thêm nút Chọn (Select) sau khi bấm Slot #1
-    clickMode = "SIGNAL",    -- "SIGNAL" hoặc "TOUCH" (riêng thẻ Slot #1 luôn dùng TOUCH ổn định)
+    clickMode = "SIGNAL",    -- "SIGNAL" hoặc "TOUCH" (riêng thẻ Slot #1 luôn bấm TOUCH ổn định)
     targetDmg = true,        -- Săn SSS ở dòng Damage / Sát thương
     targetSpa = true,        -- Săn SSS ở dòng SPA / Speed
     targetRng = true,        -- Săn SSS ở dòng Range / Phạm vi
@@ -239,17 +237,6 @@ local function findConfirmButton(items)
     )
 end
 
--- CHỈ khớp đúng "Chọn" / "Select" (đã bỏ "equip" để không bấm nhầm nút Equip unit)
-local function findCollectionSelectButton(items)
-    return findButtonStrict(
-        items,
-        { "chọn", "select" },
-        nil,
-        nil,
-        10
-    )
-end
-
 local function isButtonGreenActive(btn)
     if not btn then return false end
     local ok, c = pcall(function() return btn.BackgroundColor3 end)
@@ -272,7 +259,6 @@ local function fireConnAsync(conn)
     end)
 end
 
--- Di chuyển con trỏ ảo tới tâm nút rồi mới bấm để ăn ổn định cả trên danh sách cuộn
 local function clickButtonTouch(btn)
     if not btn or not btn.Parent then return false end
     local ok = pcall(function()
@@ -364,7 +350,7 @@ end
 
 local function isCollectionOpen(items)
     if isFiltersModalOpen(items) then return false end
-    local hasPickerBtn = (findCollectionSelectButton(items) ~= nil)
+    local hasPickerBtn = (findButtonStrict(items, { "chọn", "select" }, nil, nil, 10) ~= nil)
         or (findButtonStrict(items, { "hủy", "cancel" }, nil, nil, 10) ~= nil)
         or (findButtonStrict(items, { "filters" }, { "filters" }, nil, 16) ~= nil)
     if not hasPickerBtn then return false end
@@ -973,7 +959,7 @@ logScroll.Parent = pageLog
 addCorner(logScroll, 6)
 
 local logLbl = Instance.new("TextLabel")
-logLbl.Text = "Sẵn sàng. Bấm BẮT ĐẦU QUAY để tự lọc 100% đầu tiên."
+logLbl.Text = "Sẵn sàng. Bấm BẮT ĐẦU QUAY để tự lọc 100% và chọn Slot #1."
 logLbl.Size = UDim2.new(1, -10, 0, 0)
 logLbl.Position = UDim2.new(0, 5, 0, 5)
 logLbl.AutomaticSize = Enum.AutomaticSize.Y
@@ -1114,9 +1100,8 @@ btnCopyLog.MouseButton1Click:Connect(function()
     end
 end)
 
--- ==================== MỞ BỘ SƯU TẬP, LỌC WORTHINESS & CHỌN SLOT #1 ====================
+-- ==================== MỞ BỘ SƯU TẬP, LỌC WORTHINESS & BẤM THẲNG SLOT #1 ====================
 local function openCollectionFromStatScreen()
-    -- Chờ nhẹ để hiệu ứng quay vừa xong hoàn tất hẳn
     task.wait(0.30)
 
     local tryModes = (cfg.clickMode == "SIGNAL") and { "SIGNAL", "TOUCH", "TOUCH" } or { "TOUCH", "SIGNAL", "TOUCH" }
@@ -1188,7 +1173,6 @@ local function applyWorthinessFilter(targetVal)
 
     task.wait(0.25)
 
-    -- Cuộn xuống cuối và chờ ô Worthiness hiện ra (chịu được lag khi nhiều acc)
     local tbWorth = waitUntil(function()
         scrollFiltersToBottom()
         local fItems = scanVisibleLabels()
@@ -1212,7 +1196,6 @@ local function applyWorthinessFilter(targetVal)
     fillTextBoxValue(tbWorth, valStr)
     task.wait(0.25)
 
-    -- Bấm Apply và chờ bảng Filters đóng lại (tránh bấm đúp khi lag)
     local applyModes = (cfg.clickMode == "SIGNAL") and { "SIGNAL", "TOUCH" } or { "TOUCH", "SIGNAL" }
     local closed = false
     for _, mode in ipairs(applyModes) do
@@ -1238,10 +1221,10 @@ local function applyWorthinessFilter(targetVal)
     return true, nil
 end
 
+-- CHỈ bấm thẳng Slot #1 để vào Stat Potential, không bấm nút Select
 local function pickFirstSlotInCollection()
     setStatus("Đang chờ danh sách Slot #1 tải...")
 
-    -- Chờ danh sách thẻ CollectionUnitFrame tải xong (tối đa 3.5 giây để không dừng oan lúc lag)
     local slots, ownerScroll = nil, nil
     waitUntil(function()
         local s, sf = findUnitSlots()
@@ -1254,22 +1237,16 @@ local function pickFirstSlotInCollection()
     end, 3.5, 0.25)
 
     if (not slots) or #slots == 0 then
-        return false, "Không còn unit nào ở Slot #1 (đã chờ tải xong)"
+        return false, "Không còn unit nào ở Slot #1"
     end
 
-    -- Cuộn danh sách về đầu để Slot #1 nằm gọn trong khung nhìn trước khi bấm TOUCH
     if ownerScroll then
         pcall(function()
             ownerScroll.CanvasPosition = Vector2.new(0, 0)
         end)
         task.wait(0.20)
-        slots = findUnitSlots()
-        if #slots == 0 then
-            return false, "Không còn unit nào ở Slot #1"
-        end
     end
 
-    -- Thử tối đa 2 lần: LUÔN bấm thẻ Slot #1 bằng TOUCH (vì CollectionUnitFrame không ăn SIGNAL), rồi mới bấm nút Chọn / Select
     for attempt = 1, 2 do
         local curSlots = findUnitSlots()
         if #curSlots == 0 then
@@ -1277,43 +1254,36 @@ local function pickFirstSlotInCollection()
         end
 
         setStatus("Đang bấm Slot #1 (lần " .. attempt .. ")...")
-        addLog("Bấm Slot #1 (" .. curSlots[1].Name .. ") bằng TOUCH [lần " .. attempt .. "]")
+        addLog("Bấm thẳng Slot #1 (" .. curSlots[1].Name .. ") [lần " .. attempt .. "]")
         clickButtonTouch(curSlots[1])
-        task.wait(0.45)
 
-        if cfg.useSelectBtn then
-            local invItems = scanVisibleLabels()
-            local btnSel = findCollectionSelectButton(invItems)
-            if not btnSel then
-                return false, "Không thấy nút Chọn / Select (đã chặn bấm nhầm Equip)"
-            end
-
-            local selMode = (attempt == 1) and cfg.clickMode or "TOUCH"
-            addLog("Bấm nút Chọn / Select (" .. selMode .. ")")
-            clickButton(btnSel, selMode)
-        end
-
-        -- Chờ quay lại màn hình Stat Potential và đã nhận unit
         local loadedUnit = waitUntil(function()
             local nowItems = scanVisibleLabels()
             return isStatPotentialScreen(nowItems) and (not hasNoUnitSelected(nowItems))
-        end, 1.8, 0.20)
+        end, 1.8, 0.15)
 
         if loadedUnit then
+            task.wait(0.25)
             return true, nil
         end
 
-        -- Nếu bảng đóng nhưng vẫn "Chưa chọn đơn vị nào", mở lại Bộ sưu tập để thử lại lần 2
-        local afterItems = scanVisibleLabels()
-        if (not isCollectionOpen(afterItems)) and hasNoUnitSelected(afterItems) and attempt == 1 then
-            addLog("Chưa nhận unit từ Slot #1 -> mở lại Bộ sưu tập thử lần 2")
-            local okReopen = openCollectionFromStatScreen()
-            if not okReopen then break end
-            task.wait(0.35)
+        -- Dự phòng: nếu bấm TOUCH chưa đóng Collection, thử bắn thêm SIGNAL vào chính Slot #1
+        local stillItems = scanVisibleLabels()
+        if isCollectionOpen(stillItems) and curSlots[1] and curSlots[1].Parent then
+            addLog("Thử bắn thêm SIGNAL vào Slot #1")
+            clickButtonSignal(curSlots[1])
+            local loadedAfterSignal = waitUntil(function()
+                local nowItems = scanVisibleLabels()
+                return isStatPotentialScreen(nowItems) and (not hasNoUnitSelected(nowItems))
+            end, 1.2, 0.15)
+            if loadedAfterSignal then
+                task.wait(0.25)
+                return true, nil
+            end
         end
     end
 
-    return false, "Không chọn được unit ở Slot #1"
+    return false, "Đã bấm Slot #1 nhưng chưa vào được bảng chỉ số"
 end
 
 local function runInitialFilterAndPickFirst()
@@ -1480,7 +1450,6 @@ btnToggleRun.MouseButton1Click:Connect(function()
                 return false
             end
 
-            -- Nếu unit hiện tại đã quay hoặc chuyển đổi ít nhất 1 lần thì reset bộ đếm đổi rỗng
             if unitActionCount > 0 then
                 emptySwitchStreak = 0
             else
