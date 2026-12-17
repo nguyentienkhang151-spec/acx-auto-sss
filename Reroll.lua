@@ -61,6 +61,26 @@ local switchCount = 0
 local logEntries = {}
 local MAX_LOGS = 60
 
+local statusLbl = nil
+local logLbl = nil
+
+local function addLog(msg)
+	local t = os.date("%H:%M:%S")
+	table.insert(logEntries, 1, "[" .. t .. "] " .. tostring(msg))
+	if #logEntries > MAX_LOGS then
+		table.remove(logEntries)
+	end
+	if logLbl then
+		logLbl.Text = table.concat(logEntries, "\n")
+	end
+end
+
+local function setStatus(msg)
+	if statusLbl then
+		statusLbl.Text = tostring(msg)
+	end
+end
+
 -- ==================== TIỆN ÍCH XỬ LÝ UI ====================
 local function stripRichText(s)
 	if type(s) ~= "string" then return "" end
@@ -949,7 +969,7 @@ local btnMin = makeBtn(topBar, "_", Color3.fromRGB(51, 65, 85), UDim2.new(0, 30,
 local btnClose = makeBtn(topBar, "X", Color3.fromRGB(185, 28, 28), UDim2.new(0, 30, 0, 26), UDim2.new(1, -30, 0, 2))
 
 -- Thanh trạng thái
-local statusLbl = Instance.new("TextLabel")
+statusLbl = Instance.new("TextLabel")
 statusLbl.Text = "Trạng thái: Chờ | %: -- | Roll: 0"
 statusLbl.Size = UDim2.new(1, -14, 0, 32)
 statusLbl.Position = UDim2.new(0, 7, 0, 38)
@@ -1110,7 +1130,7 @@ logScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
 logScroll.Parent = pageLog
 addCorner(logScroll, 6)
 
-local logLbl = Instance.new("TextLabel")
+logLbl = Instance.new("TextLabel")
 logLbl.Text = "Sẵn sàng. Bấm BẮT ĐẦU QUAY để tự tele bệ Stat, lọc 100% và chọn Slot #1."
 logLbl.Size = UDim2.new(1, -10, 0, 0)
 logLbl.Position = UDim2.new(0, 5, 0, 5)
@@ -1125,19 +1145,6 @@ logLbl.TextYAlignment = Enum.TextYAlignment.Top
 logLbl.Parent = logScroll
 
 -- ==================== HÀM CẬP NHẬT UI & KÉO THẢ ====================
-local function addLog(msg)
-	local t = os.date("%H:%M:%S")
-	table.insert(logEntries, 1, "[" .. t .. "] " .. tostring(msg))
-	if #logEntries > MAX_LOGS then
-		table.remove(logEntries)
-	end
-	logLbl.Text = table.concat(logEntries, "\n")
-end
-
-local function setStatus(msg)
-	statusLbl.Text = tostring(msg)
-end
-
 local function clampPosition(target, xOff, yOff)
 	local cam = workspace.CurrentCamera
 	local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
