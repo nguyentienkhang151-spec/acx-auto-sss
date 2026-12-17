@@ -1,7 +1,7 @@
 -- AUTO STAT REROLL - ANIME CRUSADERS X (Luau)
 -- Fix lỗi nhận nhầm Collection còn mở sau khi bấm Slot #1 (lọc UI ngoài màn hình / trong suốt)
 -- Fix đơ Convert: bấm Convert & Confirm qua TOUCH trong task.spawn + chờ popup Confirm động
--- Tự bấm nút reroll_stat_all / reroll_stat_specific đang hiện trên màn hình để mở UI tại chỗ (không cần tele)
+-- Tự tele tới bệ Stat Cube (1878.8, 463.7, -198.2) khi bắt đầu chạy (có nút bật/tắt trên tab CHẠY)
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -33,12 +33,15 @@ local cfg = {
     maxStall = 3,            -- Số lần màn hình không đổi liên tiếp trước khi đổi unit
     autoSwitch = true,       -- Tự đổi sang Slot #1 khi không quay / chuyển đổi được nữa
     autoFilter = true,       -- Chạy lọc Worthiness đầu tiên khi bắt đầu
-    autoOpenStatUi = true,   -- Tự bấm nút mở giao diện Stat Reroll tại chỗ khi chưa mở
+    autoTeleport = true,     -- Tự tele tới vùng tròn Stat Cube trước khi bắt đầu
     clickMode = "SIGNAL",    -- "SIGNAL" hoặc "TOUCH" (riêng thẻ Slot #1, Convert & Confirm luôn dùng TOUCH)
     targetDmg = true,        -- Săn SSS ở dòng Damage / Sát thương
     targetSpa = true,        -- Săn SSS ở dòng SPA / Speed
     targetRng = true,        -- Săn SSS ở dòng Range / Phạm vi
 }
+
+local STAT_PAD_POS = Vector3.new(1878.8, 463.7, -198.2)
+local STAT_PAD_TARGET = CFrame.new(1878.8, 466.5, -198.2)
 
 local DU_KEYWORDS = {
     "click to choose",
@@ -368,59 +371,63 @@ local function waitUntil(conditionFn, timeoutSec, stepSec)
     return conditionFn()
 end
 
--- ==================== MỞ GIAO DIỆN STAT REROLL TẠI CHỖ (KHÔNG CẦN TELE) ====================
-local function findStatOpenButtons()
-    local candidates = {}
-    local priorityNames = {
-        "reroll_stat_all",
-        "reroll_stat_specific",
-        "potency_stat",
-        "speed_stat",
-        "range_stat",
-    }
-
-    for _, inst in ipairs(playerGui:GetDescendants()) do
-        if inst:IsA("GuiButton") and isGuiVisible(inst) then
-            local lowName = string.lower(inst.Name or "")
-            local prio = nil
-            for idx, pName in ipairs(priorityNames) do
-                if lowName == pName then
-                    prio = idx
-                    break
-                end
-            end
-            if (not prio) and string.find(lowName, "reroll_stat", 1, true) then
-                prio = 10
-            elseif (not prio) and string.find(lowName, "stat", 1, true) and string.find(lowName, "reroll", 1, true) then
-                prio = 20
-            end
-
-            if prio then
-                table.insert(candidates, {
-                    btn = inst,
-                    prio = prio,
-                    y = inst.AbsolutePosition.Y,
-                })
+-- ==================== TỰ TELE TỚI VÙNG TRÒN STAT CUBE ====================
+local function getStatPadCFrame()
+    local bestPart = nil
+    local bestDist = math.huge
+    for _, inst in ipairs(workspace:GetDescendants()) do
+        if inst:IsA("BasePart") and (inst.Name == "Ring" or inst.Name == "PadEmitter" or inst.Name == "area") then
+            local d = (inst.Position - STAT_PAD_POS).Magnitude
+            if d <= 8 and d < bestDist then
+                bestDist = d
+                bestPart = inst
             end
         end
     end
-
-    table.sort(candidates, function(a, b)
-        if a.prio ~= b.prio then
-            return a.prio < b.prio
-        end
-        return a.y < b.y
-    end)
-
-    return candidates
+    if bestPart then
+        return CFrame.new(bestPart.Position.X, bestPart.Position.Y + 2.8, bestPart.Position.Z)
+    end
+    return STAT_PAD_TARGET
 end
 
-local function isStatRerollGuiEnabled()
-    local sg = playerGui:FindFirstChild("StatReroll")
-    if sg and sg:IsA("ScreenGui") and sg.Enabled then
-        return true
+local function teleportToStatPad()
+    local char = player.Character or player.CharacterAdded:Wait()
+    local root = char:FindFirstChild("HumanoidRootPart")
+    if not root then
+        return false, "Không tìm thấy HumanoidRootPart"
     end
-    return false
+
+    local targetCf = getStatPadCFrame()
+    if (root.Position - targetCf.Position).Magnitude <= 4.5 then
+        return true, nil
+    end
+
+    setStatus("Đang tele tới vùng tròn Stat Cube...")
+    addLog("Tele tới bệ Stat Cube (1878.8, 463.7, -198.2)")
+
+    for attempt = 1, 2 do
+        pcall(function()
+            if char.PivotTo then
+                char:PivotTo(targetCf)
+            else
+                root.CFrame = targetCf
+            end
+            root.AssemblyLinearVelocity = Vector3.zero
+            root.AssemblyAngularVelocity = Vector3.zero
+        end)
+        task.wait(0.35)
+        if root.Parent and (root.Position - targetCf.Position).Magnitude <= 6.5 then
+            return true, nil
+        end
+        if attempt == 2 and root.Parent then
+            pcall(function()
+                root.CFrame = targetCf
+            end)
+            task.wait(0.25)
+        end
+    end
+
+    return true, nil
 end
 
 -- ==================== LOGIC ĐỌC CHỈ SỐ ====================
@@ -631,50 +638,12 @@ local function isStatPotentialScreen(items)
     if isFiltersModalOpen(items) or isCollectionOpen(items) then
         return false
     end
-    if isStatRerollGuiEnabled() then
-        return true
-    end
     for _, it in ipairs(items) do
         if textMatchesAny(it.texts, { "stat potential", "tiềm năng chỉ số" }) then
             return true
         end
     end
     return (findButtonByKeywords(items, DU_KEYWORDS) ~= nil) or (findRerollButton(items) ~= nil)
-end
-
-local function tryOpenStatRerollAtSpot()
-    local items = scanVisibleLabels()
-    if isStatPotentialScreen(items) or isCollectionOpen(items) or isFiltersModalOpen(items) then
-        return true, nil
-    end
-
-    local openBtns = findStatOpenButtons()
-    if #openBtns == 0 then
-        return false, "Không thấy nút mở Stat Reroll (reroll_stat_all / specific)"
-    end
-
-    for i = 1, math.min(#openBtns, 3) do
-        local entry = openBtns[i]
-        local b = entry.btn
-        if b and b.Parent then
-            setStatus("Đang mở bảng Stat (" .. b.Name .. ")...")
-            addLog("Bấm mở Stat tại chỗ qua nút: " .. b.Name)
-            clickButtonTouch(b)
-            task.wait(0.12)
-            clickButtonSignal(b)
-
-            local opened = waitUntil(function()
-                local now = scanVisibleLabels()
-                return isStatPotentialScreen(now) or isCollectionOpen(now) or isFiltersModalOpen(now)
-            end, 1.4, 0.15)
-
-            if opened then
-                return true, nil
-            end
-        end
-    end
-
-    return false, "Đã bấm nút mở Stat nhưng bảng chưa bật"
 end
 
 local function hasNoUnitSelected(items)
@@ -1022,19 +991,20 @@ pageRun.Parent = contentFrame
 local btnToggleRun = makeBtn(pageRun, "BẮT ĐẦU QUAY", Color3.fromRGB(21, 128, 61), UDim2.new(1, 0, 0, 34), UDim2.new(0, 0, 0, 0))
 btnToggleRun.TextSize = 13
 
-local btnTestRead = makeBtn(pageRun, "ĐỌC THỬ", Color3.fromRGB(109, 40, 217), UDim2.new(0.32, 0, 0, 28), UDim2.new(0, 0, 0, 39))
-local btnTestSwitch = makeBtn(pageRun, "THỬ SLOT #1", Color3.fromRGB(67, 56, 202), UDim2.new(0.32, 0, 0, 28), UDim2.new(0.34, 0, 0, 39))
-local btnTestFilter = makeBtn(pageRun, "THỬ LỌC", Color3.fromRGB(180, 83, 9), UDim2.new(0.32, 0, 0, 28), UDim2.new(0.68, 0, 0, 39))
+local btnTestRead = makeBtn(pageRun, "ĐỌC THỬ", Color3.fromRGB(109, 40, 217), UDim2.new(0.32, 0, 0, 26), UDim2.new(0, 0, 0, 38))
+local btnTestSwitch = makeBtn(pageRun, "THỬ SLOT #1", Color3.fromRGB(67, 56, 202), UDim2.new(0.32, 0, 0, 26), UDim2.new(0.34, 0, 0, 38))
+local btnTestFilter = makeBtn(pageRun, "THỬ LỌC", Color3.fromRGB(180, 83, 9), UDim2.new(0.32, 0, 0, 26), UDim2.new(0.68, 0, 0, 38))
 
-local btnClickMode = makeBtn(pageRun, "Kiểu bấm: SIGNAL", Color3.fromRGB(14, 116, 144), UDim2.new(0.48, 0, 0, 28), UDim2.new(0, 0, 0, 72))
-local btnAutoSwitch = makeBtn(pageRun, "Đổi Slot #1: BẬT", Color3.fromRGB(124, 58, 237), UDim2.new(0.48, 0, 0, 28), UDim2.new(0.52, 0, 0, 72))
+local btnClickMode = makeBtn(pageRun, "Kiểu bấm: SIGNAL", Color3.fromRGB(14, 116, 144), UDim2.new(0.48, 0, 0, 26), UDim2.new(0, 0, 0, 68))
+local btnAutoSwitch = makeBtn(pageRun, "Đổi Slot #1: BẬT", Color3.fromRGB(124, 58, 237), UDim2.new(0.48, 0, 0, 26), UDim2.new(0.52, 0, 0, 68))
 
-local btnAutoFilter = makeBtn(pageRun, "Lọc đầu tiên (>=100%): BẬT", Color3.fromRGB(15, 118, 110), UDim2.new(1, 0, 0, 28), UDim2.new(0, 0, 0, 105))
+local btnAutoTele = makeBtn(pageRun, "Tự tele bệ Stat: BẬT", Color3.fromRGB(3, 105, 161), UDim2.new(1, 0, 0, 25), UDim2.new(0, 0, 0, 98))
+local btnAutoFilter = makeBtn(pageRun, "Lọc đầu tiên (>=100%): BẬT", Color3.fromRGB(15, 118, 110), UDim2.new(1, 0, 0, 25), UDim2.new(0, 0, 0, 126))
 
 local lblLines = Instance.new("TextLabel")
 lblLines.Text = "Phân biệt dòng săn SSS:"
-lblLines.Size = UDim2.new(1, 0, 0, 18)
-lblLines.Position = UDim2.new(0, 0, 0, 138)
+lblLines.Size = UDim2.new(1, 0, 0, 16)
+lblLines.Position = UDim2.new(0, 0, 0, 154)
 lblLines.BackgroundTransparency = 1
 lblLines.TextColor3 = Color3.fromRGB(147, 197, 253)
 lblLines.Font = Enum.Font.GothamBold
@@ -1042,9 +1012,9 @@ lblLines.TextSize = 11
 lblLines.TextXAlignment = Enum.TextXAlignment.Left
 lblLines.Parent = pageRun
 
-local btnDmg = makeBtn(pageRun, "DMG: BẬT", Color3.fromRGB(4, 120, 87), UDim2.new(0.32, 0, 0, 28), UDim2.new(0, 0, 0, 159))
-local btnSpa = makeBtn(pageRun, "SPA: BẬT", Color3.fromRGB(4, 120, 87), UDim2.new(0.32, 0, 0, 28), UDim2.new(0.34, 0, 0, 159))
-local btnRng = makeBtn(pageRun, "RNG: BẬT", Color3.fromRGB(4, 120, 87), UDim2.new(0.32, 0, 0, 28), UDim2.new(0.68, 0, 0, 159))
+local btnDmg = makeBtn(pageRun, "DMG: BẬT", Color3.fromRGB(4, 120, 87), UDim2.new(0.32, 0, 0, 26), UDim2.new(0, 0, 0, 172))
+local btnSpa = makeBtn(pageRun, "SPA: BẬT", Color3.fromRGB(4, 120, 87), UDim2.new(0.32, 0, 0, 26), UDim2.new(0.34, 0, 0, 172))
+local btnRng = makeBtn(pageRun, "RNG: BẬT", Color3.fromRGB(4, 120, 87), UDim2.new(0.32, 0, 0, 26), UDim2.new(0.68, 0, 0, 172))
 
 -- === TAB 2: CÀI ĐẶT ===
 local pageCfg = Instance.new("ScrollingFrame")
@@ -1144,7 +1114,7 @@ logScroll.Parent = pageLog
 addCorner(logScroll, 6)
 
 local logLbl = Instance.new("TextLabel")
-logLbl.Text = "Sẵn sàng. Bấm BẮT ĐẦU QUAY để tự mở Stat, lọc 100% và chọn Slot #1."
+logLbl.Text = "Sẵn sàng. Bấm BẮT ĐẦU QUAY để tự tele bệ Stat, lọc 100% và chọn Slot #1."
 logLbl.Size = UDim2.new(1, -10, 0, 0)
 logLbl.Position = UDim2.new(0, 5, 0, 5)
 logLbl.AutomaticSize = Enum.AutomaticSize.Y
@@ -1250,6 +1220,13 @@ btnAutoSwitch.MouseButton1Click:Connect(function()
     cfg.autoSwitch = not cfg.autoSwitch
     btnAutoSwitch.Text = "Đổi Slot #1: " .. (cfg.autoSwitch and "BẬT" or "TẮT")
     btnAutoSwitch.BackgroundColor3 = cfg.autoSwitch and Color3.fromRGB(124, 58, 237) or Color3.fromRGB(71, 85, 105)
+end)
+
+btnAutoTele.MouseButton1Click:Connect(function()
+    cfg.autoTeleport = not cfg.autoTeleport
+    btnAutoTele.Text = "Tự tele bệ Stat: " .. (cfg.autoTeleport and "BẬT" or "TẮT")
+    btnAutoTele.BackgroundColor3 = cfg.autoTeleport and Color3.fromRGB(3, 105, 161) or Color3.fromRGB(71, 85, 105)
+    addLog("Tự tele bệ Stat: " .. (cfg.autoTeleport and "BẬT" or "TẮT"))
 end)
 
 btnAutoFilter.MouseButton1Click:Connect(function()
@@ -1517,14 +1494,9 @@ local function pickFirstSlotInCollection()
 end
 
 local function runInitialFilterAndPickFirst()
-    if cfg.autoOpenStatUi then
-        local okOpenUi, errOpenUi = tryOpenStatRerollAtSpot()
-        if not okOpenUi then
-            local preItems = scanVisibleLabels()
-            if (not isStatPotentialScreen(preItems)) and (not isCollectionOpen(preItems)) and (not isFiltersModalOpen(preItems)) then
-                return false, errOpenUi
-            end
-        end
+    if cfg.autoTeleport then
+        teleportToStatPad()
+        if not isRunning then return false, "Đã dừng" end
     end
 
     local items = scanVisibleLabels()
@@ -1671,15 +1643,15 @@ btnToggleRun.MouseButton1Click:Connect(function()
         local lastSig = nil
         local lastAct = nil
 
-        -- BƯỚC 1: TỰ MỞ STAT (NẾU CHƯA MỞ) & CHẠY LỌC WORTHINESS ĐẦU TIÊN
-        if cfg.autoFilter or cfg.autoOpenStatUi then
+        -- BƯỚC 1: TELE BỆ STAT (NẾU BẬT) & LỌC WORTHINESS ĐẦU TIÊN
+        if cfg.autoFilter or cfg.autoTeleport then
             local okInit, errInit = runInitialFilterAndPickFirst()
             if not isRunning then return end
             if okInit then
                 filterApplied = true
                 addLog("Hoàn tất chuẩn bị -> bắt đầu kiểm tra unit ở Slot #1.")
             else
-                stopLoop("Dừng ở bước mở/lọc đầu tiên: " .. tostring(errInit))
+                stopLoop("Dừng ở bước chuẩn bị đầu tiên: " .. tostring(errInit))
                 return
             end
         end
@@ -1723,15 +1695,6 @@ btnToggleRun.MouseButton1Click:Connect(function()
         while isRunning do
             local items = scanVisibleLabels()
             if not isRunning then break end
-
-            if cfg.autoOpenStatUi and (not isStatPotentialScreen(items)) and (not isCollectionOpen(items)) and (not isFiltersModalOpen(items)) then
-                local okOpen, errOpen = tryOpenStatRerollAtSpot()
-                if not okOpen then
-                    setStatus(tostring(errOpen) .. " | Roll: " .. rollCount)
-                    task.wait(0.8)
-                end
-                continue
-            end
 
             if isStatTokenConvertPopup(items) then
                 local btnConfirmToken = findConfirmButton(items)
