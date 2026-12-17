@@ -1,7 +1,7 @@
 -- AUTO STAT REROLL - ANIME CRUSADERS X (Luau)
 -- Fix lỗi nhận nhầm Collection còn mở sau khi bấm Slot #1 (lọc UI ngoài màn hình / trong suốt)
 -- Fix đơ Convert: bấm Convert & Confirm qua TOUCH trong task.spawn + chờ popup Confirm động
--- Lọc Worthiness >= 100% đầu tiên -> Bấm thẳng Slot #1 -> Tự quay / Convert + Confirm
+-- Tự bấm nút reroll_stat_all / reroll_stat_specific đang hiện trên màn hình để mở UI tại chỗ (không cần tele)
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -33,6 +33,7 @@ local cfg = {
     maxStall = 3,            -- Số lần màn hình không đổi liên tiếp trước khi đổi unit
     autoSwitch = true,       -- Tự đổi sang Slot #1 khi không quay / chuyển đổi được nữa
     autoFilter = true,       -- Chạy lọc Worthiness đầu tiên khi bắt đầu
+    autoOpenStatUi = true,   -- Tự bấm nút mở giao diện Stat Reroll tại chỗ khi chưa mở
     clickMode = "SIGNAL",    -- "SIGNAL" hoặc "TOUCH" (riêng thẻ Slot #1, Convert & Confirm luôn dùng TOUCH)
     targetDmg = true,        -- Săn SSS ở dòng Damage / Sát thương
     targetSpa = true,        -- Săn SSS ở dòng SPA / Speed
@@ -241,7 +242,7 @@ local function findConvertButton(items)
         items,
         { "convert", "chuyển đổi", "transfer" },
         { "convert", "chuyển đổi", "transfer" },
-        { "chance", "tỉ lệ", "tỷ lệ" },
+        { "chance", "tỉ lệ", "tỷ lệ", "stat token" },
         20
     )
 end
@@ -251,7 +252,7 @@ local function findConfirmButton(items)
         items,
         { "confirm", "xác nhận", "yes", "đồng ý" },
         { "confirm", "xác nhận" },
-        { "bạn có chắc", "are you sure" },
+        { "bạn có chắc", "are you sure", "convert to a stat token" },
         18
     )
 end
@@ -367,6 +368,61 @@ local function waitUntil(conditionFn, timeoutSec, stepSec)
     return conditionFn()
 end
 
+-- ==================== MỞ GIAO DIỆN STAT REROLL TẠI CHỖ (KHÔNG CẦN TELE) ====================
+local function findStatOpenButtons()
+    local candidates = {}
+    local priorityNames = {
+        "reroll_stat_all",
+        "reroll_stat_specific",
+        "potency_stat",
+        "speed_stat",
+        "range_stat",
+    }
+
+    for _, inst in ipairs(playerGui:GetDescendants()) do
+        if inst:IsA("GuiButton") and isGuiVisible(inst) then
+            local lowName = string.lower(inst.Name or "")
+            local prio = nil
+            for idx, pName in ipairs(priorityNames) do
+                if lowName == pName then
+                    prio = idx
+                    break
+                end
+            end
+            if (not prio) and string.find(lowName, "reroll_stat", 1, true) then
+                prio = 10
+            elseif (not prio) and string.find(lowName, "stat", 1, true) and string.find(lowName, "reroll", 1, true) then
+                prio = 20
+            end
+
+            if prio then
+                table.insert(candidates, {
+                    btn = inst,
+                    prio = prio,
+                    y = inst.AbsolutePosition.Y,
+                })
+            end
+        end
+    end
+
+    table.sort(candidates, function(a, b)
+        if a.prio ~= b.prio then
+            return a.prio < b.prio
+        end
+        return a.y < b.y
+    end)
+
+    return candidates
+end
+
+local function isStatRerollGuiEnabled()
+    local sg = playerGui:FindFirstChild("StatReroll")
+    if sg and sg:IsA("ScreenGui") and sg.Enabled then
+        return true
+    end
+    return false
+end
+
 -- ==================== LOGIC ĐỌC CHỈ SỐ ====================
 local function getWorthinessPercent(items)
     local anchorY = nil
@@ -424,7 +480,19 @@ local function hasStatBonusText(items)
     return false
 end
 
+local function isStatTokenConvertPopup(items)
+    for _, it in ipairs(items) do
+        if textMatchesAny(it.texts, { "convert to a stat token", "stat token" }) then
+            return true
+        end
+    end
+    return false
+end
+
 local function hasConfirmPopup(items)
+    if isStatTokenConvertPopup(items) then
+        return false
+    end
     for _, it in ipairs(items) do
         if textMatchesAny(it.texts, { "bạn có chắc", "ban co chac", "are you sure" }) then
             return true
@@ -435,8 +503,9 @@ end
 
 local function hasExactTokenSSS(txt)
     local upper = string.upper(txt)
-    for token in string.gmatch(upper, "[A-Z0-9%+]+") do
-        if token == "SSS" then
+    for token in string.gmatch(upper, "[A-Z0-9!%+%-]+") do
+        local clean = string.gsub(token, "[!%+%-]+$", "")
+        if clean == "SSS" then
             return true
         end
     end
@@ -520,7 +589,7 @@ local function buildSignature(items, pct, hasTarget)
     local parts = {}
     for _, it in ipairs(items) do
         local p = it.primary
-        if string.find(p, "%%") or hasExactTokenSSS(p) or string.match(p, "^[A-DS][%+%-]?$") then
+        if string.find(p, "%%") or hasExactTokenSSS(p) or string.match(p, "^[A-DS][%+%-!]?$") then
             table.insert(parts, p)
         end
     end
@@ -562,6 +631,9 @@ local function isStatPotentialScreen(items)
     if isFiltersModalOpen(items) or isCollectionOpen(items) then
         return false
     end
+    if isStatRerollGuiEnabled() then
+        return true
+    end
     for _, it in ipairs(items) do
         if textMatchesAny(it.texts, { "stat potential", "tiềm năng chỉ số" }) then
             return true
@@ -570,12 +642,48 @@ local function isStatPotentialScreen(items)
     return (findButtonByKeywords(items, DU_KEYWORDS) ~= nil) or (findRerollButton(items) ~= nil)
 end
 
+local function tryOpenStatRerollAtSpot()
+    local items = scanVisibleLabels()
+    if isStatPotentialScreen(items) or isCollectionOpen(items) or isFiltersModalOpen(items) then
+        return true, nil
+    end
+
+    local openBtns = findStatOpenButtons()
+    if #openBtns == 0 then
+        return false, "Không thấy nút mở Stat Reroll (reroll_stat_all / specific)"
+    end
+
+    for i = 1, math.min(#openBtns, 3) do
+        local entry = openBtns[i]
+        local b = entry.btn
+        if b and b.Parent then
+            setStatus("Đang mở bảng Stat (" .. b.Name .. ")...")
+            addLog("Bấm mở Stat tại chỗ qua nút: " .. b.Name)
+            clickButtonTouch(b)
+            task.wait(0.12)
+            clickButtonSignal(b)
+
+            local opened = waitUntil(function()
+                local now = scanVisibleLabels()
+                return isStatPotentialScreen(now) or isCollectionOpen(now) or isFiltersModalOpen(now)
+            end, 1.4, 0.15)
+
+            if opened then
+                return true, nil
+            end
+        end
+    end
+
+    return false, "Đã bấm nút mở Stat nhưng bảng chưa bật"
+end
+
 local function hasNoUnitSelected(items)
     for _, it in ipairs(items) do
         if textMatchesAny(it.texts, {
             "no unit selected",
             "pick a unit",
             "click to choose a unit",
+            "click to select a unit",
             "chưa chọn đơn vị",
             "chọn một đơn vị",
             "nhấp để chọn một đơn vị",
@@ -600,6 +708,14 @@ local function hasLoadedUnitOnStatPotential(items)
         return true
     end
     return false
+end
+
+local function waitUnitSettleAfterPick()
+    task.wait(math.max(0.25, math.min(cfg.switchDelay * 0.5, 0.45)))
+    waitUntil(function()
+        local cur = scanVisibleLabels()
+        return hasLoadedUnitOnStatPotential(cur) and (getWorthinessPercent(cur) ~= nil)
+    end, 1.2, 0.12)
 end
 
 local function scrollFiltersToBottom()
@@ -933,8 +1049,8 @@ local btnRng = makeBtn(pageRun, "RNG: BẬT", Color3.fromRGB(4, 120, 87), UDim2.
 -- === TAB 2: CÀI ĐẶT ===
 local pageCfg = Instance.new("ScrollingFrame")
 pageCfg.Size = UDim2.new(1, 0, 1, 0)
-pageCfg.CanvasSize = UDim2.new(0, 0, 0, 235)
-pageCfg.ScrollBarThickness = 4
+pageCfg.CanvasSize = UDim2.new(0, 0, 0, 225)
+pageCfg.ScrollBarThickness = 3
 pageCfg.BackgroundTransparency = 1
 pageCfg.Visible = false
 pageCfg.Parent = contentFrame
@@ -953,27 +1069,28 @@ local function addStepperRow(yPos, labelText, getVal, onDelta)
 
     local lbl = Instance.new("TextLabel")
     lbl.Text = labelText
-    lbl.Size = UDim2.new(0.50, 0, 1, 0)
+    lbl.Size = UDim2.new(0.44, 0, 1, 0)
     lbl.BackgroundTransparency = 1
     lbl.TextColor3 = Color3.fromRGB(226, 232, 240)
     lbl.Font = Enum.Font.Gotham
-    lbl.TextSize = 12
+    lbl.TextSize = 11
+    lbl.TextTruncate = Enum.TextTruncate.AtEnd
     lbl.TextXAlignment = Enum.TextXAlignment.Left
     lbl.Parent = row
 
-    local minus = makeBtn(row, "-", Color3.fromRGB(51, 65, 85), UDim2.new(0, 32, 0, 26), UDim2.new(0.52, 0, 0, 3))
+    local minus = makeBtn(row, "-", Color3.fromRGB(51, 65, 85), UDim2.new(0, 28, 0, 26), UDim2.new(0.46, 0, 0, 3))
     local valLbl = Instance.new("TextLabel")
     valLbl.Text = tostring(getVal())
-    valLbl.Size = UDim2.new(0, 56, 0, 26)
-    valLbl.Position = UDim2.new(0.52, 36, 0, 3)
+    valLbl.Size = UDim2.new(0, 52, 0, 26)
+    valLbl.Position = UDim2.new(0.46, 31, 0, 3)
     valLbl.BackgroundColor3 = Color3.fromRGB(30, 41, 59)
     valLbl.TextColor3 = Color3.fromRGB(255, 255, 255)
     valLbl.Font = Enum.Font.GothamBold
-    valLbl.TextSize = 12
+    valLbl.TextSize = 11
     valLbl.Parent = row
     addCorner(valLbl, 6)
 
-    local plus = makeBtn(row, "+", Color3.fromRGB(51, 65, 85), UDim2.new(0, 32, 0, 26), UDim2.new(0.52, 96, 0, 3))
+    local plus = makeBtn(row, "+", Color3.fromRGB(51, 65, 85), UDim2.new(0, 28, 0, 26), UDim2.new(0.46, 86, 0, 3))
 
     minus.MouseButton1Click:Connect(function()
         onDelta(-1)
@@ -1027,7 +1144,7 @@ logScroll.Parent = pageLog
 addCorner(logScroll, 6)
 
 local logLbl = Instance.new("TextLabel")
-logLbl.Text = "Sẵn sàng. Bấm BẮT ĐẦU QUAY để tự lọc 100% và chọn Slot #1."
+logLbl.Text = "Sẵn sàng. Bấm BẮT ĐẦU QUAY để tự mở Stat, lọc 100% và chọn Slot #1."
 logLbl.Size = UDim2.new(1, -10, 0, 0)
 logLbl.Position = UDim2.new(0, 5, 0, 5)
 logLbl.AutomaticSize = Enum.AutomaticSize.Y
@@ -1328,14 +1445,14 @@ local function pickFirstSlotInCollection()
     for attempt = 1, 2 do
         if hasLoadedUnitOnStatPotential(scanVisibleLabels()) then
             addLog("Đã vào bảng chỉ số với unit mới.")
-            task.wait(0.20)
+            waitUnitSettleAfterPick()
             return true, nil
         end
 
         local curSlots = findUnitSlots()
         if #curSlots == 0 then
             if hasLoadedUnitOnStatPotential(scanVisibleLabels()) then
-                task.wait(0.20)
+                waitUnitSettleAfterPick()
                 return true, nil
             end
             return false, "Không còn unit nào ở Slot #1"
@@ -1350,8 +1467,8 @@ local function pickFirstSlotInCollection()
         end, 1.5, 0.15)
 
         if loadedUnit then
-            addLog("Đã chọn xong Slot #1 -> sẵn sàng quay.")
-            task.wait(0.20)
+            addLog("Đã chọn xong Slot #1 -> chờ ổn định chỉ số...")
+            waitUnitSettleAfterPick()
             return true, nil
         end
 
@@ -1363,7 +1480,7 @@ local function pickFirstSlotInCollection()
                 return hasLoadedUnitOnStatPotential(scanVisibleLabels())
             end, 1.1, 0.15)
             if loadedAfterSignal then
-                task.wait(0.20)
+                waitUnitSettleAfterPick()
                 return true, nil
             end
         end
@@ -1371,7 +1488,7 @@ local function pickFirstSlotInCollection()
         if attempt == 2 then
             local checkEnd = scanVisibleLabels()
             if hasLoadedUnitOnStatPotential(checkEnd) then
-                task.wait(0.20)
+                waitUnitSettleAfterPick()
                 return true, nil
             end
             if isCollectionOpen(checkEnd) then
@@ -1383,7 +1500,7 @@ local function pickFirstSlotInCollection()
                         return hasLoadedUnitOnStatPotential(scanVisibleLabels())
                     end, 1.2, 0.15)
                     if loadedAfterSel then
-                        task.wait(0.20)
+                        waitUnitSettleAfterPick()
                         return true, nil
                     end
                 end
@@ -1392,6 +1509,7 @@ local function pickFirstSlotInCollection()
     end
 
     if hasLoadedUnitOnStatPotential(scanVisibleLabels()) then
+        waitUnitSettleAfterPick()
         return true, nil
     end
 
@@ -1399,6 +1517,16 @@ local function pickFirstSlotInCollection()
 end
 
 local function runInitialFilterAndPickFirst()
+    if cfg.autoOpenStatUi then
+        local okOpenUi, errOpenUi = tryOpenStatRerollAtSpot()
+        if not okOpenUi then
+            local preItems = scanVisibleLabels()
+            if (not isStatPotentialScreen(preItems)) and (not isCollectionOpen(preItems)) and (not isFiltersModalOpen(preItems)) then
+                return false, errOpenUi
+            end
+        end
+    end
+
     local items = scanVisibleLabels()
 
     if isFiltersModalOpen(items) then
@@ -1543,15 +1671,15 @@ btnToggleRun.MouseButton1Click:Connect(function()
         local lastSig = nil
         local lastAct = nil
 
-        -- BƯỚC 1: CHẠY LỌC WORTHINESS ĐẦU TIÊN TRƯỚC KHI QUAY
-        if cfg.autoFilter then
+        -- BƯỚC 1: TỰ MỞ STAT (NẾU CHƯA MỞ) & CHẠY LỌC WORTHINESS ĐẦU TIÊN
+        if cfg.autoFilter or cfg.autoOpenStatUi then
             local okInit, errInit = runInitialFilterAndPickFirst()
             if not isRunning then return end
             if okInit then
                 filterApplied = true
-                addLog("Hoàn tất lọc đầu tiên -> bắt đầu kiểm tra unit ở Slot #1.")
+                addLog("Hoàn tất chuẩn bị -> bắt đầu kiểm tra unit ở Slot #1.")
             else
-                stopLoop("Dừng ở bước lọc đầu tiên: " .. tostring(errInit))
+                stopLoop("Dừng ở bước mở/lọc đầu tiên: " .. tostring(errInit))
                 return
             end
         end
@@ -1595,6 +1723,27 @@ btnToggleRun.MouseButton1Click:Connect(function()
         while isRunning do
             local items = scanVisibleLabels()
             if not isRunning then break end
+
+            if cfg.autoOpenStatUi and (not isStatPotentialScreen(items)) and (not isCollectionOpen(items)) and (not isFiltersModalOpen(items)) then
+                local okOpen, errOpen = tryOpenStatRerollAtSpot()
+                if not okOpen then
+                    setStatus(tostring(errOpen) .. " | Roll: " .. rollCount)
+                    task.wait(0.8)
+                end
+                continue
+            end
+
+            if isStatTokenConvertPopup(items) then
+                local btnConfirmToken = findConfirmButton(items)
+                if btnConfirmToken then
+                    addLog("Popup Convert to a Stat Token? -> Bấm Confirm (TOUCH)")
+                    clickButtonConvertAsync(btnConfirmToken)
+                    task.wait(0.45)
+                else
+                    task.wait(0.25)
+                end
+                continue
+            end
 
             if hasConfirmPopup(items) then
                 addLog("Phát hiện popup cảnh báo bộ lọc -> Đổi sang Slot #1.")
