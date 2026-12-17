@@ -391,16 +391,42 @@ local function getStatPadCFrame()
 end
 
 local function teleportToStatPad()
-    local char = player.Character or player.CharacterAdded:Wait()
-    local root = char:FindFirstChild("HumanoidRootPart")
-    if not root then
-        return false, "Không tìm thấy HumanoidRootPart"
-    end
+	local char = player.Character or player.CharacterAdded:Wait()
+	local root = char:FindFirstChild("HumanoidRootPart") or char:WaitForChild("HumanoidRootPart", 3)
+	if not root then
+		addLog("Tele bỏ qua: không tìm thấy HumanoidRootPart")
+		return false, "Không tìm thấy HumanoidRootPart"
+	end
 
-    local targetCf = getStatPadCFrame()
-    if (root.Position - targetCf.Position).Magnitude <= 4.5 then
-        return true, nil
-    end
+	local targetCf = getStatPadCFrame()
+	if (root.Position - targetCf.Position).Magnitude <= 4.0 then
+		return true, nil
+	end
+
+	setStatus("Đang tele tới bệ Stat Cube...")
+	addLog("Đang tele tới bệ Stat Cube...")
+
+	for i = 1, 2 do
+		pcall(function()
+			root.CFrame = targetCf
+			if char.PivotTo then
+				char:PivotTo(targetCf)
+			end
+			root.AssemblyLinearVelocity = Vector3.zero
+			root.AssemblyAngularVelocity = Vector3.zero
+		end)
+		task.wait(0.25)
+		if root.Parent and (root.Position - targetCf.Position).Magnitude <= 7.0 then
+			addLog("Đã tới bệ Stat Cube, chờ UI bật...")
+			task.wait(0.45)
+			return true, nil
+		end
+	end
+
+	task.wait(0.45)
+	return true, nil
+end
+
 
     setStatus("Đang tele tới vùng tròn Stat Cube...")
     addLog("Tele tới bệ Stat Cube (1878.8, 463.7, -198.2)")
