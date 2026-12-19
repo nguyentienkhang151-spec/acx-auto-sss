@@ -1,8 +1,9 @@
 -- AUTO STAT REROLL & TRANSFER - ANIME CRUSADERS X (Luau)
--- Bản tổng hợp v6 (NO-TOUCH + TOUCH RIÊNG COLLECTION/ROW + LỌC 1 STAT DUY NHẤT):
--- 1. Sửa dò nút thẻ Damage/SPA/Range bên Sacrifice (nới width/depth, chống ghi đè nil, hỗ trợ InputBegan + Touch fallback)
--- 2. Tab CHUYỂN dùng radio chọn 1 stat SSS duy nhất (DMG / SPA / RNG) -> Filters SACRIFICE chỉ bật đúng 1 ô SSS đó
--- 3. Giữ NO-TOUCH cho Filters/Reroll/Convert/Transfer/Fuse; Touch riêng cho Collection (Slot #1 & Select) và fallback dòng Sacrifice
+-- Bản tổng hợp v6.1 (NO-TOUCH + TOUCH CHO COLLECTION, FALLBACK SACRIFICE & NÚT CONVERT):
+-- 1. Nút Convert bên tab CHẠY chuyển sang dùng Touch (VirtualInputManager, tự dò TOUCH/MOUSE + alt inset, dự phòng NO-TOUCH nếu thiếu VIM)
+-- 2. Sửa dò nút thẻ Damage/SPA/Range bên Sacrifice (nới width/depth, chống ghi đè nil, hỗ trợ InputBegan + Touch fallback)
+-- 3. Tab CHUYỂN dùng radio chọn 1 stat SSS duy nhất (DMG / SPA / RNG) -> Filters SACRIFICE chỉ bật đúng 1 ô SSS đó
+-- 4. Giữ NO-TOUCH cho Filters/Reroll/Confirm/Transfer/Fuse; Touch riêng cho Collection (Slot #1 & Select), Convert và fallback dòng Sacrifice
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -61,6 +62,7 @@ local cfg = {
 	autoFilter = true,
 	autoTeleport = false,
 	touchForSelect = true,
+	touchForConvert = true, -- Dùng Touch riêng cho nút Convert (tab CHẠY)
 	targetDmg = true,
 	targetSpa = true,
 	targetRng = true,
@@ -1502,7 +1504,7 @@ local function waitUnitSettleAfterPick()
 	end, 1.2, 0.18)
 end
 
--- ==================== MODULE TOUCH RIÊNG CHO COLLECTION & FALLBACK ====================
+-- ==================== MODULE TOUCH RIÊNG CHO COLLECTION, CONVERT & FALLBACK ====================
 local Touch = {
 	id = 100,
 	detected = nil, -- { mode = "MOUSE"|"TOUCH", alt = false }
@@ -1516,6 +1518,13 @@ local SLOT_TOUCH_MODES = {
 	{ mode = "TOUCH", alt = false },
 	{ mode = "MOUSE", alt = true },
 	{ mode = "TOUCH", alt = true },
+}
+
+local CONVERT_TOUCH_MODES = {
+	{ mode = "TOUCH", alt = false },
+	{ mode = "MOUSE", alt = false },
+	{ mode = "TOUCH", alt = true },
+	{ mode = "MOUSE", alt = true },
 }
 
 function Touch.getVim()
@@ -1738,6 +1747,78 @@ function Touch.tapSlot(slotObj)
 		ok, info = Touch.tapAt(pt.X, pt.Y, "TOUCH", useAlt)
 	end
 	return ok, info
+end
+
+function Touch.tapButton(btn, label, verifyFn, preferTouch)
+	if not btn or not btn.Parent then
+		return false, "nút nil"
+	end
+	if not Touch.getVim() then
+		return false, "thiếu VirtualInputManager"
+	end
+	local primary, alt, ignoreInset, inset = Touch.getCoords(btn)
+	if not primary then
+		return false, "không lấy được tọa độ nút"
+	end
+	addLog(string.format("Touch %s: %s %dx%d | ign=%s | inset=(%d,%d)",
+		tostring(label or btn.Name),
+		btn.Name,
+		math.floor(btn.AbsoluteSize.X),
+		math.floor(btn.AbsoluteSize.Y),
+		tostring(ignoreInset),
+		math.floor(inset.X),
+		math.floor(inset.Y)
+	))
+
+	local baseModes = preferTouch and CONVERT_TOUCH_MODES or SLOT_TOUCH_MODES
+	local tries = {}
+	if Touch.detected then
+		table.insert(tries, Touch.detected)
+	end
+	for _, entry in ipairs(baseModes) do
+		if (not entry.alt) or alt then
+			local dup = false
+			for _, t in ipairs(tries) do
+				if t.mode == entry.mode and t.alt == entry.alt then
+					dup = true
+					break
+				end
+			end
+			if not dup then
+				table.insert(tries, entry)
+			end
+		end
+	end
+
+	local lastInfo = "no_try"
+	for _, entry in ipairs(tries) do
+		if (not btn.Parent) or (not isHierarchyVisible(btn)) then
+			return true, lastInfo
+		end
+		if lastInfo ~= "no_try" and verifyFn and verifyFn(btn) then
+			return true, lastInfo
+		end
+		local pt = entry.alt and alt or primary
+		if pt then
+			local okTap, info = Touch.tapAt(pt.X, pt.Y, entry.mode, entry.alt)
+			lastInfo = info
+			addLog("  > " .. tostring(info))
+			if okTap then
+				local okVerify = waitUntil(function()
+					if verifyFn then
+						return verifyFn(btn)
+					end
+					return (not btn.Parent) or (not isHierarchyVisible(btn))
+				end, 0.72, 0.16)
+				if okVerify then
+					Touch.detected = { mode = entry.mode, alt = entry.alt }
+					return true, info
+				end
+			end
+		end
+	end
+
+	return false, lastInfo
 end
 
 -- ==================== HELPER CHUNG CHO BẢNG FILTERS ====================
@@ -3141,7 +3222,7 @@ do
 end
 
 statusLbl = Instance.new("TextLabel")
-statusLbl.Text = "v6 sẵn sàng (Lọc 1 stat SSS | Fix thẻ Sacrifice) | Roll: 0"
+statusLbl.Text = "v6.1 sẵn sàng (Touch Convert | Lọc 1 stat SSS) | Roll: 0"
 statusLbl.Size = UDim2.new(1, -14, 0, 32)
 statusLbl.Position = UDim2.new(0, 7, 0, 38)
 statusLbl.BackgroundColor3 = Color3.fromRGB(30, 41, 59)
@@ -3284,7 +3365,7 @@ do
 	addCorner(logScroll, 6)
 
 	logLbl = Instance.new("TextLabel")
-	logLbl.Text = "Sẵn sàng (v6: Fix nút thẻ Sacrifice + lọc SACRIFICE chỉ bật 1 stat SSS)."
+	logLbl.Text = "Sẵn sàng (v6.1: Touch Convert + Fix thẻ Sacrifice + lọc SACRIFICE chỉ bật 1 stat SSS)."
 	logLbl.Size = UDim2.new(1, -10, 0, 0)
 	logLbl.Position = UDim2.new(0, 5, 0, 5)
 	logLbl.AutomaticSize = Enum.AutomaticSize.Y
@@ -3456,13 +3537,14 @@ ui.btnCheckApi.MouseButton1Click:Connect(function()
 	local hasVim = (Touch.getVim() ~= nil)
 	local tDet = Touch.detected and (Touch.detected.mode .. (Touch.detected.alt and "+alt" or "")) or "?"
 	local msg = string.format(
-		"API | GC:%s | FS:%s | VIM:%s | CB:%s | Touch:%s | Slot1st:%s | Stat:%s",
+		"API | GC:%s | FS:%s | VIM:%s | CB:%s | Touch:%s | Slot1st:%s | ConvT:%s | Stat:%s",
 		hasGC and "OK" or "X",
 		hasFS and "OK" or "X",
 		hasVim and "OK" or "X",
 		hasCB and "OK" or "X",
 		tDet,
 		tostring(Touch.needSlotFirst),
+		tostring(cfg.touchForConvert),
 		getActiveTransferKey()
 	)
 	addLog(msg)
@@ -3610,7 +3692,7 @@ ui.btnToggleTransfer.MouseButton1Click:Connect(function()
 	pickingSide = "KEEP"
 	ui.btnToggleTransfer.Text = "DỪNG CHUYỂN STAT"
 	ui.btnToggleTransfer.BackgroundColor3 = Color3.fromRGB(185, 28, 28)
-	addLog("Bắt đầu Auto Stat Transfer v6 | Lọc & chuyển 1 stat: " .. getActiveTransferKey() .. " SSS")
+	addLog("Bắt đầu Auto Stat Transfer v6.1 | Lọc & chuyển 1 stat: " .. getActiveTransferKey() .. " SSS")
 
 	task.spawn(function()
 		local stalls = 0
@@ -4001,7 +4083,7 @@ ui.btnToggleRun.MouseButton1Click:Connect(function()
 	switchCount = 0
 	ui.btnToggleRun.Text = "DỪNG QUAY"
 	ui.btnToggleRun.BackgroundColor3 = Color3.fromRGB(185, 28, 28)
-	addLog("Bắt đầu chạy v6 | Min %: " .. cfg.minPercent .. "%")
+	addLog("Bắt đầu chạy v6.1 (Touch Convert) | Min %: " .. cfg.minPercent .. "%")
 
 	task.spawn(function()
 		local rollStall = 0
@@ -4070,9 +4152,35 @@ ui.btnToggleRun.MouseButton1Click:Connect(function()
 			lastAct = "CONVERT"
 			rollStall = 0
 			local matchedStr = table.concat(sss.matchedNames, ",")
-			setStatus("Ra SSS [" .. matchedStr .. "] -> Convert...")
-			addLog("Ra SSS [" .. matchedStr .. "] -> Convert")
-			clickNoTouchAsync(btnConv)
+			setStatus("Ra SSS [" .. matchedStr .. "] -> Touch Convert...")
+			addLog("Ra SSS [" .. matchedStr .. "] -> Convert (" .. (cfg.touchForConvert and "Touch" or "NO-TOUCH") .. ")")
+
+			if cfg.touchForConvert then
+				if Touch.getVim() then
+					local hadTokenPopupBefore = isStatTokenConvertPopup(items)
+					local hadConfirmBefore = (findConfirmButton(items) ~= nil)
+					local okTap, tapInfo = Touch.tapButton(btnConv, "Convert", function(b)
+						if (not b.Parent) or (not isHierarchyVisible(b)) then
+							return true
+						end
+						local cur = scanVisibleLabels()
+						if (not hadTokenPopupBefore and isStatTokenConvertPopup(cur))
+							or (not hadConfirmBefore and findConfirmButton(cur) ~= nil) then
+							return true
+						end
+						local curPct = getWorthinessPercent(cur)
+						local curSss = detectSSSByStatLine(cur)
+						return buildSignature(cur, curPct, curSss.hasTarget) ~= sig
+					end, true)
+					addLog("Kết quả Touch Convert: " .. tostring(okTap) .. " [" .. tostring(tapInfo) .. "]")
+				else
+					addLog("Thiếu VirtualInputManager -> dự phòng NO-TOUCH cho Convert")
+					clickNoTouchAsync(btnConv)
+				end
+			else
+				clickNoTouchAsync(btnConv)
+			end
+
 			if cfg.confirmDelay > 0 then
 				task.wait(math.min(cfg.confirmDelay, 0.35))
 			end
@@ -4085,7 +4193,7 @@ ui.btnToggleRun.MouseButton1Click:Connect(function()
 					addLog("Confirm")
 					clickNoTouchAsync(btnConfirm)
 				else
-					addLog("Chưa thấy nút Confirm sau khi kích hoạt Convert.")
+					addLog("Chưa thấy nút Confirm sau khi chạm Convert.")
 				end
 			end
 			task.wait(0.45)
@@ -4178,4 +4286,4 @@ ui.btnToggleRun.MouseButton1Click:Connect(function()
 	end)
 end)
 
-addLog("Đã tải bản chính v6 (Fix nút thẻ Sacrifice + lọc SACRIFICE chỉ bật 1 stat SSS).")
+addLog("Đã tải bản chính v6.1 (Touch Convert + Fix thẻ Sacrifice + lọc SACRIFICE chỉ bật 1 stat SSS).")
