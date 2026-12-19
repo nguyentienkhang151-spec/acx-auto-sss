@@ -1,7 +1,7 @@
 -- AUTO STAT REROLL & TRANSFER - ANIME CRUSADERS X (Luau)
 -- Tích hợp:
 -- 1. Tab CHẠY: Tự lọc Worthiness, chọn Slot #1, quay SSS, Convert + Confirm không bị đơ
--- 2. Tab CHUYỂN: Mở Keep an toàn không Touch -> Collection 2 bước (Filters -> Slot #1 + Select) -> Auto Transfer
+-- 2. Tab CHUYỂN: Keep (+ -> Filters/Apply -> Slot #1/Select) -> Sacrifice (+ -> Filters/Apply -> Slot #1/Select) -> Transfer
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -63,7 +63,7 @@ local cfg = {
 	transferSpa = true,
 	transferRng = true,
 	requireTradeable = true,
-	transferMaxCycles = 20,
+	transferMaxCycles = 30,
 	transferStepDelay = 0.45,
 }
 
@@ -89,6 +89,7 @@ local switchCount = 0
 local transferCount = 0
 local currentFilterPhase = 1
 local collectionFilteredOnce = false
+local pickingSide = "KEEP" -- "KEEP" hoặc "SACRIFICE"
 local logEntries = {}
 local MAX_LOGS = 60
 
@@ -683,12 +684,12 @@ local function buildSignature(items, pct, hasTarget)
 	return tostring(pct or "NA") .. "#" .. (hasTarget and "1" or "0") .. "#" .. table.concat(parts, "|")
 end
 
--- ==================== NHẬN DIỆN MÀN HÌNH & LỌC WORTHINESS ====================
+-- ==================== NHẬN DIỆN MÀN HÌNH ====================
 local function isFiltersModalOpen(items)
 	local hasApply = findButtonStrict(items, { "apply", "áp dụng" }, nil, nil, 15) ~= nil
 	if not hasApply then return false end
 	for _, it in ipairs(items) do
-		if textMatchesAny(it.texts, { "worthiness", "stat grades", "at least", "clear", "stat %" }) then
+		if textMatchesAny(it.texts, { "worthiness", "stat grades", "at least", "clear", "stat %", "trading", "rarity" }) then
 			return true
 		end
 	end
@@ -737,33 +738,50 @@ local function isStatTransferScreen(items)
 	return hasSacrifice and hasKeep
 end
 
-local function hasKeepNoUnit(items)
+local function getTransferSlotState(items)
+	local keepEmpty = false
+	local sacrificeEmpty = false
+	local pickSacrificePrompt = false
+
 	for _, it in ipairs(items) do
-		if textMatchesAny(it.texts, {
-			"click the box to pick it",
-			"no unit yet",
-			"no unit selected",
-			"pick a unit",
-		}) then
-			return true
+		if textMatchesAny(it.texts, { "now pick the unit to sacrifice" }) then
+			pickSacrificePrompt = true
+		end
+		if textMatchesAny(it.texts, { "click the box to pick it", "pick the unit to keep first" }) then
+			keepEmpty = true
+		end
+		if textMatchesAny(it.texts, { "no unit yet" }) then
+			local cam = workspace.CurrentCamera
+			local vp = cam and cam.ViewportSize or Vector2.new(1489, 826)
+			if it.x >= vp.X * 0.50 then
+				keepEmpty = true
+			else
+				sacrificeEmpty = true
+			end
 		end
 	end
-	return false
+
+	return {
+		keepEmpty = keepEmpty,
+		sacrificeEmpty = sacrificeEmpty or pickSacrificePrompt,
+	}
 end
 
-local function findKeepPlusButton(items)
+local function findTransferBoxButton(items, side)
 	local cam = workspace.CurrentCamera
 	local vp = cam and cam.ViewportSize or Vector2.new(1489, 826)
 	local midX = vp.X * 0.50
+	local isRight = (side == "KEEP")
 
 	for _, it in ipairs(items) do
-		if it.x >= midX and it.y >= 120 and it.y <= vp.Y * 0.75 and textMatchesExact(it.texts, { "+" }) then
+		local inSide = isRight and (it.x >= midX) or (it.x < midX)
+		if inSide and it.y >= 120 and it.y <= vp.Y * 0.75 and textMatchesExact(it.texts, { "+" }) then
 			local btn = findEnclosingButton(it.obj, it.x, it.y)
 			if btn then return btn end
 		end
 	end
 
-	local targetX = vp.X * 0.65
+	local targetX = isRight and (vp.X * 0.65) or (vp.X * 0.35)
 	local targetY = vp.Y * 0.45
 	local bestBtn, bestScore = nil, math.huge
 
@@ -777,7 +795,8 @@ local function findKeepPlusButton(items)
 			local sz = inst.AbsoluteSize
 			local cx = pos.X + sz.X * 0.5
 			local cy = pos.Y + sz.Y * 0.5
-			if cx >= midX and cx <= vp.X * 0.85 and cy >= vp.Y * 0.25 and cy <= vp.Y * 0.68
+			local inSide = isRight and (cx >= midX and cx <= vp.X * 0.85) or (cx >= vp.X * 0.15 and cx < midX)
+			if inSide and cy >= vp.Y * 0.25 and cy <= vp.Y * 0.68
 				and sz.X >= 36 and sz.Y >= 36 and sz.X <= 260 and sz.Y <= 220 then
 				local score = math.abs(cx - targetX) + math.abs(cy - targetY)
 				if score < bestScore then
@@ -791,17 +810,17 @@ local function findKeepPlusButton(items)
 	return bestBtn
 end
 
--- ==================== MỞ KEEP AN TOÀN KHÔNG TOUCH ====================
-local function triggerKeepOpenNoTouch(items)
-	local btn = findKeepPlusButton(items)
+-- ==================== MỞ KEEP / SACRIFICE AN TOÀN KHÔNG TOUCH ====================
+local function triggerTransferBoxOpenNoTouch(items, side)
+	local btn = findTransferBoxButton(items, side)
 	if not btn then
-		addLog("Chặn mở Keep: không tìm thấy nút '+' hợp lệ trong khung Keep.")
+		addLog("Chặn mở " .. side .. ": không tìm thấy nút '+' hợp lệ.")
 		return false
 	end
 
 	local nameLow = string.lower(btn.Name)
 	if string.find(nameLow, "close", 1, true) or string.find(nameLow, "exit", 1, true) then
-		addLog("Chặn mở Keep: bỏ qua nút nghi là nút đóng (" .. btn.Name .. ")")
+		addLog("Chặn mở " .. side .. ": bỏ qua nút nghi là nút đóng (" .. btn.Name .. ")")
 		return false
 	end
 
@@ -824,12 +843,13 @@ local function triggerKeepOpenNoTouch(items)
 			end
 		end
 		if fired then
-			addLog("Đã thử mở Keep qua connection của " .. btn.Name)
+			pickingSide = side
+			addLog("Đã mở kho cho " .. side .. " qua connection của " .. btn.Name)
 			return true
 		end
 	end
 
-	addLog("Nút Keep không có connection hợp lệ -> dừng để tránh đóng popup.")
+	addLog("Nút " .. side .. " không có connection hợp lệ -> dừng để tránh đóng popup.")
 	return false
 end
 
@@ -1320,20 +1340,35 @@ local function stepTransferOnce()
 			clickButtonConvertAsync(btnFuse)
 			task.wait(0.65)
 			collectionFilteredOnce = false
+			pickingSide = "KEEP"
 			return true, "fused"
 		end
 	end
 
 	if isStatTransferScreen(items) then
-		if hasKeepNoUnit(items) then
-			if triggerKeepOpenNoTouch(items) then
+		local slotState = getTransferSlotState(items)
+
+		-- Bước 1: Nếu Keep trống -> mở kho Keep
+		if slotState.keepEmpty then
+			if triggerTransferBoxOpenNoTouch(items, "KEEP") then
 				collectionFilteredOnce = false
 				task.wait(0.55)
-				return true, "opened_keep_pool_no_touch"
+				return true, "opened_keep_pool"
 			end
 			return false, "Không mở được Keep an toàn (dừng để tránh đóng popup)"
 		end
 
+		-- Bước 4: Keep đã có unit, nếu Sacrifice trống -> mở kho Sacrifice
+		if slotState.sacrificeEmpty then
+			if triggerTransferBoxOpenNoTouch(items, "SACRIFICE") then
+				collectionFilteredOnce = false
+				task.wait(0.55)
+				return true, "opened_sacrifice_pool"
+			end
+			return false, "Không mở được Sacrifice an toàn"
+		end
+
+		-- Bước 5: Cả Keep và Sacrifice đã có unit -> chọn dòng SSS bên Sacrifice và Transfer
 		local sssRows = findSacrificeStatButtons(items)
 		if #sssRows == 0 then
 			return false, "Không thấy dòng SSS bên Sacrifice (kiểm tra lại mục tiêu DMG/SPA/RNG)"
@@ -1366,25 +1401,37 @@ local function stepTransferOnce()
 				clickButtonConvertAsync(btnFuse)
 				task.wait(0.65)
 				collectionFilteredOnce = false
+				pickingSide = "KEEP"
 			end
 		end
 		return true, "transferred"
 	end
 
 	if isFiltersModalOpen(items) then
+		local root = getFiltersRoot()
+		if cfg.requireTradeable and root then
+			local tradeBtn = findButtonExactInRoot(root, "tradeable")
+			if tradeBtn and (not isGradeSelected(tradeBtn)) then
+				clickButtonTouch(tradeBtn)
+				task.wait(0.18)
+				addLog("Bật Tradeable trong Filters (" .. pickingSide .. ")")
+			end
+		end
+
 		local gradeBtns = findGradeSSSButtonsInFilter(items)
 		if #gradeBtns > 0 then
 			for _, g in ipairs(gradeBtns) do
-				addLog("Lọc Token SSS: " .. g.key)
+				addLog("Lọc SSS (" .. pickingSide .. "): " .. g.key)
 				clickButtonTouch(g.btn)
 				task.wait(0.18)
 			end
 		end
+
 		local btnApply = findButtonStrict(scanVisibleLabels(), { "apply" }, nil, nil, 15)
 		if not btnApply then
-			return false, "Không thấy nút Apply trong Filter Settings"
+			return false, "Không thấy nút Apply trong Filters"
 		end
-		addLog("Bước 1/2 (Filter): Bấm Apply")
+		addLog("Bước 2/3 (Filter -> Apply) cho " .. pickingSide)
 		clickButtonTouch(btnApply)
 		collectionFilteredOnce = true
 		task.wait(0.45)
@@ -1403,11 +1450,11 @@ local function stepTransferOnce()
 			end
 		end
 
-		-- Bước 1: Bấm Filters trước khi chọn Slot #1
+		-- Bước 1/4: Mở Filters trước
 		if not hasFilterActive then
 			local btnFilter = findButtonStrict(items, { "filters" }, { "filters" }, nil, 16)
 			if btnFilter then
-				addLog("Bước 1/2: Bấm Filters")
+				addLog("Bước 1/3: Mở Filters cho " .. pickingSide)
 				clickButtonTouch(btnFilter)
 				task.wait(0.45)
 				return true, "opened_filter"
@@ -1415,28 +1462,28 @@ local function stepTransferOnce()
 			return false, "Không thấy nút Filters trong Collection"
 		end
 
-		-- Bước 2: Sau khi đã Filter mới chọn Slot #1 và bấm Select
+		-- Bước 3/6: Đã lọc xong -> chọn Slot #1 và bấm Select
 		local slots = findUnitSlots()
 		if #slots == 0 then
-			return false, "Không còn unit/token nào ở Slot #1 sau khi lọc"
+			return false, "Không còn unit nào ở Slot #1 sau khi lọc (" .. pickingSide .. ")"
 		end
 
-		addLog("Bước 2/2: Chọn Slot #1 (" .. slots[1].Name .. ")")
+		addLog("Bước 3/3 (" .. pickingSide .. "): Chọn Slot #1 (" .. slots[1].Name .. ")")
 		clickButtonTouch(slots[1])
 		task.wait(0.35)
 
 		if btnSelect then
-			addLog("Chốt Slot #1 -> bấm Select")
+			addLog("Chốt " .. pickingSide .. " -> bấm Select")
 			clickButtonTouch(btnSelect)
 			collectionFilteredOnce = false
 			task.wait(0.55)
-			return true, "selected"
+			return true, "selected_" .. string.lower(pickingSide)
 		end
 		collectionFilteredOnce = false
 		return true, "picked_slot1"
 	end
 
-	return false, "Hãy mở Stat Transfer hoặc Items > Tokens trước khi chạy"
+	return false, "Hãy mở Stat Transfer hoặc Collection trước khi chạy"
 end
 
 -- ==================== TẠO UI NỔI TRONG GAME ====================
@@ -1764,7 +1811,7 @@ local function makeDraggable(handle, target, onTap)
 		end
 	end)
 	UserInputService.InputChanged:Connect(function(input)
-		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType.Touch) then
+		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
 			local delta = input.Position - dragStart
 			if math.abs(delta.X) > 6 or math.abs(delta.Y) > 6 then moved = true end
 			local nx, ny = clampPosition(target, startPos.X.Offset + delta.X, startPos.Y.Offset + delta.Y)
@@ -1912,9 +1959,10 @@ btnToggleTransfer.MouseButton1Click:Connect(function()
 	isTransferRunning = true
 	transferCount = 0
 	collectionFilteredOnce = false
+	pickingSide = "KEEP"
 	btnToggleTransfer.Text = "DỪNG CHUYỂN STAT"
 	btnToggleTransfer.BackgroundColor3 = Color3.fromRGB(185, 28, 28)
-	addLog("Bắt đầu Auto Stat Transfer")
+	addLog("Bắt đầu Auto Stat Transfer (Keep -> Sacrifice -> Transfer)")
 
 	task.spawn(function()
 		local stalls = 0
@@ -2535,4 +2583,4 @@ btnToggleRun.MouseButton1Click:Connect(function()
 	end)
 end)
 
-addLog("Đã tải bản chính (Collection 2 bước: Filter -> Slot #1).")
+addLog("Đã tải bản chính (Keep -> Filters/Apply -> Slot #1 -> Sacrifice).")
