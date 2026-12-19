@@ -1,7 +1,7 @@
 -- AUTO STAT REROLL & TRANSFER - ANIME CRUSADERS X (Luau)
 -- Tích hợp:
 -- 1. Tab CHẠY: Tự lọc Worthiness, chọn Slot #1, quay SSS, Convert + Confirm không bị đơ
--- 2. Tab CHUYỂN: Lọc Pha (Tradeable + đảo 3 ô SSS: Pha 1/2/3) + Auto Transfer (Tokens -> Filter SSS -> Select -> Transfer -> Fuse)
+-- 2. Tab CHUYỂN: Tự bấm dấu '+' của Keep khi chưa chọn unit -> Lọc Pha (Tradeable + đảo 3 ô SSS) -> Auto Transfer
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -703,6 +703,59 @@ local function isStatTransferScreen(items)
 	return hasSacrifice and hasKeep
 end
 
+local function hasKeepNoUnit(items)
+	for _, it in ipairs(items) do
+		if textMatchesAny(it.texts, { "click the box to pick it", "no unit yet" }) then
+			return true
+		end
+	end
+	return false
+end
+
+local function findKeepPlusButton(items)
+	local cam = workspace.CurrentCamera
+	local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+	local midX = vp.X * 0.50
+
+	local keepAnchor = nil
+	for _, it in ipairs(items) do
+		if it.x >= midX and textMatchesExact(it.texts, { "keep" }) then
+			keepAnchor = it
+			break
+		end
+	end
+
+	-- Tìm nút '+' hoặc TextLabel '+' nằm phía bên phải (khung Keep)
+	for _, it in ipairs(items) do
+		if it.x >= midX and textMatchesExact(it.texts, { "+" }) then
+			local btn = findEnclosingButton(it.obj, it.x, it.y)
+			if btn then return btn end
+		end
+	end
+
+	if keepAnchor then
+		local bestBtn, bestDist = nil, 260
+		for _, inst in ipairs(playerGui:GetDescendants()) do
+			if inst:IsA("GuiButton") and isGuiVisible(inst) then
+				local pos = inst.AbsolutePosition
+				local sz = inst.AbsoluteSize
+				local cx = pos.X + sz.X * 0.5
+				local cy = pos.Y + sz.Y * 0.5
+				if cx >= midX and sz.X >= 45 and sz.Y >= 45 and sz.X <= 260 and sz.Y <= 220 then
+					local d = math.abs(cy - (keepAnchor.y + 55))
+					if d < bestDist then
+						bestDist = d
+						bestBtn = inst
+					end
+				end
+			end
+		end
+		if bestBtn then return bestBtn end
+	end
+
+	return nil
+end
+
 local function hasConfirmFusionPopup(items)
 	for _, it in ipairs(items) do
 		if textMatchesAny(it.texts, { "confirm stat fusion", "transfer these stats" }) then
@@ -1023,7 +1076,6 @@ local function applyFilterPhase(phaseNum)
 		return false
 	end
 
-	-- Pha 1: Tắt cả 3 SSS | Pha 2: Bật Range SSS | Pha 3: Bật Speed SSS
 	local desired = { Damage = false, Speed = false, Range = false }
 	if phaseNum == 2 then
 		desired.Range = true
@@ -1195,6 +1247,17 @@ local function stepTransferOnce()
 	end
 
 	if isStatTransferScreen(items) then
+		if hasKeepNoUnit(items) then
+			local plusBtn = findKeepPlusButton(items)
+			if plusBtn then
+				addLog("Keep chưa có unit -> bấm dấu '+' mở kho unit")
+				clickButtonTouch(plusBtn)
+				task.wait(0.55)
+				return true, "opened_keep_pool"
+			end
+			return false, "Không tìm thấy nút '+' của Keep"
+		end
+
 		local sssRows = findSacrificeStatButtons(items)
 		if #sssRows == 0 then
 			return false, "Không thấy dòng SSS bên Sacrifice (kiểm tra lại mục tiêu DMG/SPA/RNG)"
@@ -1264,12 +1327,12 @@ local function stepTransferOnce()
 		if hasFilterActive then
 			local slots = findUnitSlots()
 			if #slots > 0 then
-				addLog("Chọn Token SSS đầu tiên")
+				addLog("Chọn Slot đầu tiên")
 				clickButtonTouch(slots[1])
 				task.wait(0.35)
 			end
 			if btnSelect then
-				addLog("Bấm Select để vào Stat Transfer")
+				addLog("Bấm Select")
 				clickButtonTouch(btnSelect)
 				task.wait(0.55)
 				return true, "selected"
@@ -1278,14 +1341,14 @@ local function stepTransferOnce()
 
 		local btnFilter = findButtonStrict(items, { "filters" }, { "filters" }, nil, 16)
 		if btnFilter then
-			addLog("Mở Filter Settings cho Tokens")
+			addLog("Mở Filters")
 			clickButtonTouch(btnFilter)
 			task.wait(0.45)
 			return true, "opened_filter"
 		end
 	end
 
-	return false, "Hãy mở Items > Tokens hoặc Stat Transfer trước khi chạy"
+	return false, "Hãy mở Stat Transfer hoặc Items > Tokens trước khi chạy"
 end
 
 -- ==================== TẠO UI NỔI TRONG GAME ====================
