@@ -1,7 +1,7 @@
--- AUTO STAT REROLL - ANIME CRUSADERS X (Luau)
+-- AUTO STAT REROLL & TRANSFER - ANIME CRUSADERS X (Luau)
 -- Fix lỗi nhận nhầm Collection còn mở sau khi bấm Slot #1 (lọc UI ngoài màn hình / trong suốt)
 -- Fix đơ Convert: bấm Convert & Confirm qua TOUCH trong task.spawn + chờ popup Confirm động
--- Tự tele tới bệ Stat Cube (1878.8, 463.7, -198.2) khi bắt đầu chạy (có nút bật/tắt trên tab CHẠY)
+-- Thêm luồng CHUYỂN STAT: Items/Tokens -> Filter SSS -> Select -> Stat Transfer -> chọn dòng -> Transfer -> Fuse
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -33,11 +33,16 @@ local cfg = {
 	maxStall = 3,            -- Số lần màn hình không đổi liên tiếp trước khi đổi unit
 	autoSwitch = true,       -- Tự đổi sang Slot #1 khi không quay / chuyển đổi được nữa
 	autoFilter = true,       -- Chạy lọc Worthiness đầu tiên khi bắt đầu
-	autoTeleport = true,     -- Tự tele tới vùng tròn Stat Cube trước khi bắt đầu
+	autoTeleport = false,    -- Mặc định tắt tele để tránh kẹt đầu luồng; bật lại nếu cần
 	clickMode = "SIGNAL",    -- "SIGNAL" hoặc "TOUCH" (riêng thẻ Slot #1, Convert & Confirm luôn dùng TOUCH)
-	targetDmg = true,        -- Săn SSS ở dòng Damage / Sát thương
-	targetSpa = true,        -- Săn SSS ở dòng SPA / Speed
-	targetRng = true,        -- Săn SSS ở dòng Range / Phạm vi
+	targetDmg = true,        -- Săn / chuyển SSS ở dòng Damage
+	targetSpa = true,        -- Săn / chuyển SSS ở dòng SPA
+	targetRng = true,        -- Săn / chuyển SSS ở dòng Range
+	transferDmg = true,      -- Auto Transfer: chuyển dòng Damage nếu đạt SSS
+	transferSpa = true,      -- Auto Transfer: chuyển dòng SPA nếu đạt SSS
+	transferRng = true,      -- Auto Transfer: chuyển dòng Range nếu đạt SSS
+	transferMaxCycles = 20,  -- Số lượt chuyển tối đa mỗi lần bấm AUTO CHUYỂN
+	transferStepDelay = 0.45,-- Nghỉ giữa các bước chuyển stat
 }
 
 local STAT_PAD_POS = Vector3.new(1878.8, 463.7, -198.2)
@@ -55,9 +60,11 @@ local DU_KEYWORDS = {
 }
 
 local isRunning = false
+local isTransferRunning = false
 local isCollapsed = false
 local rollCount = 0
 local switchCount = 0
+local transferCount = 0
 local logEntries = {}
 local MAX_LOGS = 60
 
@@ -368,7 +375,6 @@ local function clickButton(btn, forceMode)
 	return true
 end
 
--- Bấm Convert / Confirm qua TOUCH trong luồng riêng để tránh treo/đơ giao diện
 local function clickButtonConvertAsync(btn)
 	if not btn or not btn.Parent then return false end
 	task.spawn(function()
@@ -426,7 +432,7 @@ local function teleportToStatPad()
 	setStatus("Đang tele tới bệ Stat Cube...")
 	addLog("Đang tele tới bệ Stat Cube...")
 
-	for i = 1, 2 do
+	for _ = 1, 2 do
 		pcall(function()
 			root.CFrame = targetCf
 			if char.PivotTo then
@@ -626,7 +632,7 @@ local function isFiltersModalOpen(items)
 	local hasApply = findButtonStrict(items, { "apply", "áp dụng" }, nil, nil, 15) ~= nil
 	if not hasApply then return false end
 	for _, it in ipairs(items) do
-		if textMatchesAny(it.texts, { "worthiness", "stat grades", "at least", "clear" }) then
+		if textMatchesAny(it.texts, { "worthiness", "stat grades", "at least", "clear", "stat %" }) then
 			return true
 		end
 	end
@@ -637,7 +643,7 @@ local function isCollectionOpen(items)
 	if isFiltersModalOpen(items) then return false end
 	local hasCollectionHeader = false
 	for _, it in ipairs(items) do
-		if textMatchesExact(it.texts, { "collection", "bộ sưu tập" }) then
+		if textMatchesExact(it.texts, { "collection", "bộ sưu tập", "items" }) then
 			hasCollectionHeader = true
 			break
 		end
@@ -661,6 +667,27 @@ local function isStatPotentialScreen(items)
 		end
 	end
 	return (findButtonByKeywords(items, DU_KEYWORDS) ~= nil) or (findRerollButton(items) ~= nil)
+end
+
+local function isStatTransferScreen(items)
+	local hasSacrifice, hasKeep = false, false
+	for _, it in ipairs(items) do
+		if textMatchesAny(it.texts, { "stat transfer" }) then
+			return true
+		end
+		if textMatchesExact(it.texts, { "sacrifice" }) then hasSacrifice = true end
+		if textMatchesExact(it.texts, { "keep" }) then hasKeep = true end
+	end
+	return hasSacrifice and hasKeep
+end
+
+local function hasConfirmFusionPopup(items)
+	for _, it in ipairs(items) do
+		if textMatchesAny(it.texts, { "confirm stat fusion", "transfer these stats" }) then
+			return true
+		end
+	end
+	return false
 end
 
 local function hasNoUnitSelected(items)
@@ -896,6 +923,223 @@ local function findUnitSlots()
 	return slots, ownerScroll
 end
 
+-- ==================== LOGIC AUTO STAT TRANSFER ====================
+local function findGradeSSSButtonsInFilter(items)
+	local rowAnchors = {}
+	for _, it in ipairs(items) do
+		if textMatchesExact(it.texts, { "damage" }) then
+			table.insert(rowAnchors, { key = "DMG", y = it.y })
+		elseif textMatchesExact(it.texts, { "spa" }) then
+			table.insert(rowAnchors, { key = "SPA", y = it.y })
+		elseif textMatchesExact(it.texts, { "range" }) then
+			table.insert(rowAnchors, { key = "RNG", y = it.y })
+		end
+	end
+
+	local targets = {}
+	for _, it in ipairs(items) do
+		local isSSS = false
+		for _, t in ipairs(it.texts) do
+			if string.upper(t) == "SSS" then
+				isSSS = true
+				break
+			end
+		end
+		if isSSS then
+			local bestKey, minDy = nil, 99999
+			for _, a in ipairs(rowAnchors) do
+				local dy = math.abs(it.y - a.y)
+				if dy < minDy then
+					minDy = dy
+					bestKey = a.key
+				end
+			end
+			if bestKey and minDy <= 42 then
+				local enabled =
+					(bestKey == "DMG" and cfg.transferDmg) or
+					(bestKey == "SPA" and cfg.transferSpa) or
+					(bestKey == "RNG" and cfg.transferRng)
+				if enabled then
+					local btn = findEnclosingButton(it.obj, it.x, it.y)
+					if btn then
+						table.insert(targets, { key = bestKey, btn = btn, y = it.y })
+					end
+				end
+			end
+		end
+	end
+	return targets
+end
+
+local function findSacrificeStatButtons(items)
+	local cam = workspace.CurrentCamera
+	local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+	local midX = vp.X * 0.50
+
+	local rows = {}
+	local function ensureRow(key, y)
+		if not rows[key] then
+			rows[key] = { key = key, y = y, hasSSS = false, btn = nil }
+		end
+	end
+
+	for _, it in ipairs(items) do
+		if it.x < midX then
+			if textMatchesAny(it.texts, { "damage" }) then
+				ensureRow("DMG", it.y)
+			elseif textMatchesAny(it.texts, { "spa" }) then
+				ensureRow("SPA", it.y)
+			elseif textMatchesAny(it.texts, { "range" }) then
+				ensureRow("RNG", it.y)
+			end
+		end
+	end
+
+	for _, it in ipairs(items) do
+		if it.x < midX then
+			for _, t in ipairs(it.texts) do
+				if hasExactTokenSSS(t) then
+					local bestKey, minDy = nil, 99999
+					for k, r in pairs(rows) do
+						local dy = math.abs(it.y - r.y)
+						if dy < minDy then
+							minDy = dy
+							bestKey = k
+						end
+					end
+					if bestKey and minDy <= 48 then
+						rows[bestKey].hasSSS = true
+						rows[bestKey].btn = findEnclosingButton(it.obj, it.x, it.y)
+					end
+				end
+			end
+		end
+	end
+
+	local out = {}
+	if cfg.transferDmg and rows.DMG and rows.DMG.hasSSS and rows.DMG.btn then
+		table.insert(out, rows.DMG)
+	end
+	if cfg.transferSpa and rows.SPA and rows.SPA.hasSSS and rows.SPA.btn then
+		table.insert(out, rows.SPA)
+	end
+	if cfg.transferRng and rows.RNG and rows.RNG.hasSSS and rows.RNG.btn then
+		table.insert(out, rows.RNG)
+	end
+	return out
+end
+
+local function stepTransferOnce()
+	local items = scanVisibleLabels()
+
+	-- 1. Nếu đang có popup Confirm Stat Fusion -> bấm Fuse
+	if hasConfirmFusionPopup(items) then
+		local btnFuse = findButtonStrict(items, { "fuse" }, { "fuse" }, nil, 15)
+		if btnFuse then
+			addLog("Confirm Stat Fusion -> bấm Fuse (TOUCH)")
+			clickButtonConvertAsync(btnFuse)
+			task.wait(0.65)
+			return true, "fused"
+		end
+	end
+
+	-- 2. Nếu đang ở màn hình Stat Transfer -> chọn dòng SSS bên Sacrifice rồi bấm Transfer
+	if isStatTransferScreen(items) then
+		local sssRows = findSacrificeStatButtons(items)
+		if #sssRows == 0 then
+			return false, "Không thấy dòng SSS bên Sacrifice (kiểm tra lại mục tiêu DMG/SPA/RNG)"
+		end
+
+		for _, r in ipairs(sssRows) do
+			addLog("Chọn dòng SSS để chuyển: " .. r.key)
+			clickButtonTouch(r.btn)
+			task.wait(0.22)
+		end
+
+		local afterItems = scanVisibleLabels()
+		local btnTransfer = findButtonStrict(afterItems, { "transfer" }, { "transfer" }, { "stat transfer" }, 18)
+		if not btnTransfer then
+			return false, "Không thấy nút Transfer"
+		end
+
+		addLog("Bấm Transfer (TOUCH)")
+		clickButtonConvertAsync(btnTransfer)
+
+		local gotPopup = waitUntil(function()
+			return hasConfirmFusionPopup(scanVisibleLabels())
+		end, 1.5, 0.15)
+
+		if gotPopup then
+			local popItems = scanVisibleLabels()
+			local btnFuse = findButtonStrict(popItems, { "fuse" }, { "fuse" }, nil, 15)
+			if btnFuse then
+				addLog("Bấm Fuse (TOUCH)")
+				clickButtonConvertAsync(btnFuse)
+				task.wait(0.65)
+			end
+		end
+		return true, "transferred"
+	end
+
+	-- 3. Nếu đang ở Filter Settings (Tokens) -> chọn SSS theo DMG/SPA/RNG -> Apply
+	if isFiltersModalOpen(items) then
+		local gradeBtns = findGradeSSSButtonsInFilter(items)
+		if #gradeBtns == 0 then
+			return false, "Không tìm thấy ô SSS tương ứng trong Filter Settings"
+		end
+		for _, g in ipairs(gradeBtns) do
+			addLog("Lọc Token SSS: " .. g.key)
+			clickButtonTouch(g.btn)
+			task.wait(0.18)
+		end
+		local btnApply = findButtonStrict(scanVisibleLabels(), { "apply" }, nil, nil, 15)
+		if not btnApply then
+			return false, "Không thấy nút Apply trong Filter Settings"
+		end
+		addLog("Bấm Apply bộ lọc Token SSS")
+		clickButtonTouch(btnApply)
+		task.wait(0.45)
+		return true, "filtered"
+	end
+
+	-- 4. Nếu đang ở danh sách Items / Tokens -> bấm Select nếu đã chọn token, hoặc mở Filters
+	if isCollectionOpen(items) then
+		local btnSelect = findButtonStrict(items, { "select" }, nil, nil, 12)
+		local hasFilterActive = false
+		for _, it in ipairs(items) do
+			if textMatchesAny(it.texts, { "filters (" }) then
+				hasFilterActive = true
+				break
+			end
+		end
+
+		if hasFilterActive then
+			local slots = findUnitSlots()
+			if #slots > 0 then
+				addLog("Chọn Token SSS đầu tiên")
+				clickButtonTouch(slots[1])
+				task.wait(0.35)
+			end
+			if btnSelect then
+				addLog("Bấm Select để vào Stat Transfer")
+				clickButtonTouch(btnSelect)
+				task.wait(0.55)
+				return true, "selected"
+			end
+		end
+
+		local btnFilter = findButtonStrict(items, { "filters" }, { "filters" }, nil, 16)
+		if btnFilter then
+			addLog("Mở Filter Settings cho Tokens")
+			clickButtonTouch(btnFilter)
+			task.wait(0.45)
+			return true, "opened_filter"
+		end
+	end
+
+	return false, "Hãy mở Items > Tokens hoặc Stat Transfer trước khi chạy"
+end
+
 -- ==================== TẠO UI NỔI TRONG GAME ====================
 local screenGui = Instance.new("ScreenGui")
 screenGui.Name = UI_NAME
@@ -935,7 +1179,7 @@ fabBtn.Visible = false
 
 -- Khung chính
 local mainFrame = Instance.new("Frame")
-mainFrame.Size = UDim2.new(0, 304, 0, 316)
+mainFrame.Size = UDim2.new(0, 312, 0, 326)
 mainFrame.Position = UDim2.new(0, 12, 0, 16)
 mainFrame.BackgroundColor3 = Color3.fromRGB(17, 24, 39)
 mainFrame.BackgroundTransparency = 0.06
@@ -956,7 +1200,7 @@ topBar.BackgroundTransparency = 1
 topBar.Parent = mainFrame
 
 local titleLbl = Instance.new("TextLabel")
-titleLbl.Text = "AUTO REROLL (LUAU)"
+titleLbl.Text = "AUTO REROLL & TRANSFER"
 titleLbl.Size = UDim2.new(1, -70, 1, 0)
 titleLbl.BackgroundTransparency = 1
 titleLbl.TextColor3 = Color3.fromRGB(253, 224, 71)
@@ -970,7 +1214,7 @@ local btnClose = makeBtn(topBar, "X", Color3.fromRGB(185, 28, 28), UDim2.new(0, 
 
 -- Thanh trạng thái
 statusLbl = Instance.new("TextLabel")
-statusLbl.Text = "Trạng thái: Chờ | %: -- | Roll: 0"
+statusLbl.Text = "Trạng thái: Chờ | %: -- | Roll: 0 | Chuyển: 0"
 statusLbl.Size = UDim2.new(1, -14, 0, 32)
 statusLbl.Position = UDim2.new(0, 7, 0, 38)
 statusLbl.BackgroundColor3 = Color3.fromRGB(30, 41, 59)
@@ -988,9 +1232,10 @@ tabBar.Position = UDim2.new(0, 7, 0, 75)
 tabBar.BackgroundTransparency = 1
 tabBar.Parent = mainFrame
 
-local tabRun = makeBtn(tabBar, "CHẠY", Color3.fromRGB(2, 132, 199), UDim2.new(0.32, 0, 1, 0), UDim2.new(0, 0, 0, 0))
-local tabCfg = makeBtn(tabBar, "CÀI ĐẶT", Color3.fromRGB(51, 65, 85), UDim2.new(0.32, 0, 1, 0), UDim2.new(0.34, 0, 0, 0))
-local tabLog = makeBtn(tabBar, "LOG / QUÉT", Color3.fromRGB(51, 65, 85), UDim2.new(0.32, 0, 1, 0), UDim2.new(0.68, 0, 0, 0))
+local tabRun = makeBtn(tabBar, "CHẠY", Color3.fromRGB(2, 132, 199), UDim2.new(0.24, 0, 1, 0), UDim2.new(0, 0, 0, 0))
+local tabTrf = makeBtn(tabBar, "CHUYỂN", Color3.fromRGB(51, 65, 85), UDim2.new(0.24, 0, 1, 0), UDim2.new(0.253, 0, 0, 0))
+local tabCfg = makeBtn(tabBar, "CÀI ĐẶT", Color3.fromRGB(51, 65, 85), UDim2.new(0.24, 0, 1, 0), UDim2.new(0.506, 0, 0, 0))
+local tabLog = makeBtn(tabBar, "LOG", Color3.fromRGB(51, 65, 85), UDim2.new(0.24, 0, 1, 0), UDim2.new(0.76, 0, 0, 0))
 
 -- Khung nội dung tab
 local contentFrame = Instance.new("Frame")
@@ -1015,7 +1260,7 @@ local btnTestFilter = makeBtn(pageRun, "THỬ LỌC", Color3.fromRGB(180, 83, 9)
 local btnClickMode = makeBtn(pageRun, "Kiểu bấm: SIGNAL", Color3.fromRGB(14, 116, 144), UDim2.new(0.48, 0, 0, 26), UDim2.new(0, 0, 0, 68))
 local btnAutoSwitch = makeBtn(pageRun, "Đổi Slot #1: BẬT", Color3.fromRGB(124, 58, 237), UDim2.new(0.48, 0, 0, 26), UDim2.new(0.52, 0, 0, 68))
 
-local btnAutoTele = makeBtn(pageRun, "Tự tele bệ Stat: BẬT", Color3.fromRGB(3, 105, 161), UDim2.new(1, 0, 0, 25), UDim2.new(0, 0, 0, 98))
+local btnAutoTele = makeBtn(pageRun, "Tự tele bệ Stat: TẮT", Color3.fromRGB(71, 85, 105), UDim2.new(1, 0, 0, 25), UDim2.new(0, 0, 0, 98))
 local btnAutoFilter = makeBtn(pageRun, "Lọc đầu tiên (>=100%): BẬT", Color3.fromRGB(15, 118, 110), UDim2.new(1, 0, 0, 25), UDim2.new(0, 0, 0, 126))
 
 local lblLines = Instance.new("TextLabel")
@@ -1033,7 +1278,47 @@ local btnDmg = makeBtn(pageRun, "DMG: BẬT", Color3.fromRGB(4, 120, 87), UDim2.
 local btnSpa = makeBtn(pageRun, "SPA: BẬT", Color3.fromRGB(4, 120, 87), UDim2.new(0.32, 0, 0, 26), UDim2.new(0.34, 0, 0, 172))
 local btnRng = makeBtn(pageRun, "RNG: BẬT", Color3.fromRGB(4, 120, 87), UDim2.new(0.32, 0, 0, 26), UDim2.new(0.68, 0, 0, 172))
 
--- === TAB 2: CÀI ĐẶT ===
+-- === TAB 2: CHUYỂN STAT ===
+local pageTrf = Instance.new("Frame")
+pageTrf.Size = UDim2.new(1, 0, 1, 0)
+pageTrf.BackgroundTransparency = 1
+pageTrf.Visible = false
+pageTrf.Parent = contentFrame
+
+local btnToggleTransfer = makeBtn(pageTrf, "BẮT ĐẦU CHUYỂN STAT", Color3.fromRGB(217, 119, 6), UDim2.new(1, 0, 0, 34), UDim2.new(0, 0, 0, 0))
+btnToggleTransfer.TextSize = 12
+
+local btnStepTransfer = makeBtn(pageTrf, "CHẠY 1 BƯỚC", Color3.fromRGB(37, 99, 235), UDim2.new(0.48, 0, 0, 28), UDim2.new(0, 0, 0, 40))
+local btnTelePadManual = makeBtn(pageTrf, "TELE BỆ STAT", Color3.fromRGB(71, 85, 105), UDim2.new(0.48, 0, 0, 28), UDim2.new(0.52, 0, 0, 40))
+
+local lblTrfRows = Instance.new("TextLabel")
+lblTrfRows.Text = "Dòng SSS cần chuyển (Sacrifice -> Keep):"
+lblTrfRows.Size = UDim2.new(1, 0, 0, 20)
+lblTrfRows.Position = UDim2.new(0, 0, 0, 76)
+lblTrfRows.BackgroundTransparency = 1
+lblTrfRows.TextColor3 = Color3.fromRGB(253, 224, 71)
+lblTrfRows.Font = Enum.Font.GothamBold
+lblTrfRows.TextSize = 11
+lblTrfRows.TextXAlignment = Enum.TextXAlignment.Left
+lblTrfRows.Parent = pageTrf
+
+local btnTrfDmg = makeBtn(pageTrf, "DMG: BẬT", Color3.fromRGB(4, 120, 87), UDim2.new(0.32, 0, 0, 28), UDim2.new(0, 0, 0, 100))
+local btnTrfSpa = makeBtn(pageTrf, "SPA: BẬT", Color3.fromRGB(4, 120, 87), UDim2.new(0.32, 0, 0, 28), UDim2.new(0.34, 0, 0, 100))
+local btnTrfRng = makeBtn(pageTrf, "RNG: BẬT", Color3.fromRGB(4, 120, 87), UDim2.new(0.32, 0, 0, 28), UDim2.new(0.68, 0, 0, 100))
+
+local lblTrfNote = Instance.new("TextLabel")
+lblTrfNote.Text = "Hỗ trợ: Tokens Filter SSS -> Select -> Stat Transfer -> chọn dòng SSS -> Transfer -> Fuse."
+lblTrfNote.Size = UDim2.new(1, 0, 0, 52)
+lblTrfNote.Position = UDim2.new(0, 0, 0, 138)
+lblTrfNote.BackgroundColor3 = Color3.fromRGB(30, 41, 59)
+lblTrfNote.TextColor3 = Color3.fromRGB(203, 213, 225)
+lblTrfNote.Font = Enum.Font.Gotham
+lblTrfNote.TextSize = 10
+lblTrfNote.TextWrapped = true
+lblTrfNote.Parent = pageTrf
+addCorner(lblTrfNote, 6)
+
+-- === TAB 3: CÀI ĐẶT ===
 local pageCfg = Instance.new("ScrollingFrame")
 pageCfg.Size = UDim2.new(1, 0, 1, 0)
 pageCfg.CanvasSize = UDim2.new(0, 0, 0, 225)
@@ -1105,11 +1390,11 @@ end)
 addStepperRow(144, "Chờ bước lọc (s):", function() return string.format("%.2f", cfg.filterDelay) end, function(d)
 	cfg.filterDelay = math.max(0.25, math.floor((cfg.filterDelay + d * 0.1) * 100 + 0.5) / 100)
 end)
-addStepperRow(180, "Kẹt tối đa:", function() return cfg.maxStall end, function(d)
-	cfg.maxStall = math.max(1, cfg.maxStall + d)
+addStepperRow(180, "Lượt chuyển max:", function() return cfg.transferMaxCycles end, function(d)
+	cfg.transferMaxCycles = math.max(1, cfg.transferMaxCycles + d * 5)
 end)
 
--- === TAB 3: LOG / QUÉT UI ===
+-- === TAB 4: LOG ===
 local pageLog = Instance.new("Frame")
 pageLog.Size = UDim2.new(1, 0, 1, 0)
 pageLog.BackgroundTransparency = 1
@@ -1131,7 +1416,7 @@ logScroll.Parent = pageLog
 addCorner(logScroll, 6)
 
 logLbl = Instance.new("TextLabel")
-logLbl.Text = "Sẵn sàng. Bấm BẮT ĐẦU QUAY để tự tele bệ Stat, lọc 100% và chọn Slot #1."
+logLbl.Text = "Sẵn sàng. Tab CHẠY để quay/lọc; Tab CHUYỂN để tự chuyển Stat SSS."
 logLbl.Size = UDim2.new(1, -10, 0, 0)
 logLbl.Position = UDim2.new(0, 5, 0, 5)
 logLbl.AutomaticSize = Enum.AutomaticSize.Y
@@ -1192,14 +1477,17 @@ end)
 
 local function switchTab(name)
 	pageRun.Visible = (name == "RUN")
+	pageTrf.Visible = (name == "TRF")
 	pageCfg.Visible = (name == "CFG")
 	pageLog.Visible = (name == "LOG")
 	tabRun.BackgroundColor3 = (name == "RUN") and Color3.fromRGB(2, 132, 199) or Color3.fromRGB(51, 65, 85)
+	tabTrf.BackgroundColor3 = (name == "TRF") and Color3.fromRGB(2, 132, 199) or Color3.fromRGB(51, 65, 85)
 	tabCfg.BackgroundColor3 = (name == "CFG") and Color3.fromRGB(2, 132, 199) or Color3.fromRGB(51, 65, 85)
 	tabLog.BackgroundColor3 = (name == "LOG") and Color3.fromRGB(2, 132, 199) or Color3.fromRGB(51, 65, 85)
 end
 
 tabRun.MouseButton1Click:Connect(function() switchTab("RUN") end)
+tabTrf.MouseButton1Click:Connect(function() switchTab("TRF") end)
 tabCfg.MouseButton1Click:Connect(function() switchTab("CFG") end)
 tabLog.MouseButton1Click:Connect(function() switchTab("LOG") end)
 
@@ -1211,6 +1499,7 @@ end)
 
 btnClose.MouseButton1Click:Connect(function()
 	isRunning = false
+	isTransferRunning = false
 	screenGui:Destroy()
 end)
 
@@ -1246,11 +1535,90 @@ local function refreshTargetBtns()
 	btnSpa.BackgroundColor3 = cfg.targetSpa and Color3.fromRGB(4, 120, 87) or Color3.fromRGB(71, 85, 105)
 	btnRng.Text = "RNG: " .. (cfg.targetRng and "BẬT" or "TẮT")
 	btnRng.BackgroundColor3 = cfg.targetRng and Color3.fromRGB(4, 120, 87) or Color3.fromRGB(71, 85, 105)
+
+	btnTrfDmg.Text = "DMG: " .. (cfg.transferDmg and "BẬT" or "TẮT")
+	btnTrfDmg.BackgroundColor3 = cfg.transferDmg and Color3.fromRGB(4, 120, 87) or Color3.fromRGB(71, 85, 105)
+	btnTrfSpa.Text = "SPA: " .. (cfg.transferSpa and "BẬT" or "TẮT")
+	btnTrfSpa.BackgroundColor3 = cfg.transferSpa and Color3.fromRGB(4, 120, 87) or Color3.fromRGB(71, 85, 105)
+	btnTrfRng.Text = "RNG: " .. (cfg.transferRng and "BẬT" or "TẮT")
+	btnTrfRng.BackgroundColor3 = cfg.transferRng and Color3.fromRGB(4, 120, 87) or Color3.fromRGB(71, 85, 105)
 end
 
 btnDmg.MouseButton1Click:Connect(function() cfg.targetDmg = not cfg.targetDmg; refreshTargetBtns() end)
 btnSpa.MouseButton1Click:Connect(function() cfg.targetSpa = not cfg.targetSpa; refreshTargetBtns() end)
 btnRng.MouseButton1Click:Connect(function() cfg.targetRng = not cfg.targetRng; refreshTargetBtns() end)
+
+btnTrfDmg.MouseButton1Click:Connect(function() cfg.transferDmg = not cfg.transferDmg; refreshTargetBtns() end)
+btnTrfSpa.MouseButton1Click:Connect(function() cfg.transferSpa = not cfg.transferSpa; refreshTargetBtns() end)
+btnTrfRng.MouseButton1Click:Connect(function() cfg.transferRng = not cfg.transferRng; refreshTargetBtns() end)
+
+btnTelePadManual.MouseButton1Click:Connect(function()
+	task.spawn(function()
+		teleportToStatPad()
+	end)
+end)
+
+btnStepTransfer.MouseButton1Click:Connect(function()
+	task.spawn(function()
+		local ok, info = stepTransferOnce()
+		if ok then
+			if info == "fused" then transferCount = transferCount + 1 end
+			setStatus("Chuyển 1 bước: " .. tostring(info) .. " | Chuyển: " .. transferCount)
+		else
+			setStatus("Lỗi chuyển: " .. tostring(info))
+			addLog("Lỗi chuyển: " .. tostring(info))
+		end
+	end)
+end)
+
+local function stopTransfer(reason)
+	isTransferRunning = false
+	btnToggleTransfer.Text = "BẮT ĐẦU CHUYỂN STAT"
+	btnToggleTransfer.BackgroundColor3 = Color3.fromRGB(217, 119, 6)
+	if reason then
+		setStatus(reason)
+		addLog(reason)
+	end
+end
+
+btnToggleTransfer.MouseButton1Click:Connect(function()
+	if isTransferRunning then
+		stopTransfer("Đã dừng chuyển stat | Chuyển: " .. transferCount)
+		return
+	end
+	isRunning = false
+	isTransferRunning = true
+	transferCount = 0
+	btnToggleTransfer.Text = "DỪNG CHUYỂN STAT"
+	btnToggleTransfer.BackgroundColor3 = Color3.fromRGB(185, 28, 28)
+	addLog("Bắt đầu Auto Stat Transfer")
+
+	task.spawn(function()
+		local stalls = 0
+		for cycle = 1, cfg.transferMaxCycles do
+			if not isTransferRunning then break end
+			local ok, info = stepTransferOnce()
+			if not ok then
+				stalls = stalls + 1
+				setStatus("Chuyển: " .. transferCount .. " | " .. tostring(info))
+				addLog("Chuyển dừng/lỗi (" .. stalls .. "/3): " .. tostring(info))
+				if stalls >= 3 then
+					stopTransfer("Dừng chuyển stat: " .. tostring(info))
+					return
+				end
+				task.wait(0.8)
+			else
+				stalls = 0
+				if info == "fused" then
+					transferCount = transferCount + 1
+				end
+				setStatus("Đang chuyển (" .. cycle .. "/" .. cfg.transferMaxCycles .. ") | Chuyển: " .. transferCount)
+				task.wait(cfg.transferStepDelay)
+			end
+		end
+		stopTransfer("Hoàn tất lượt chuyển stat | Chuyển: " .. transferCount)
+	end)
+end)
 
 btnClearLog.MouseButton1Click:Connect(function()
 	logEntries = {}
@@ -1631,6 +1999,7 @@ btnToggleRun.MouseButton1Click:Connect(function()
 		return
 	end
 
+	isTransferRunning = false
 	isRunning = true
 	rollCount = 0
 	switchCount = 0
@@ -1647,7 +2016,6 @@ btnToggleRun.MouseButton1Click:Connect(function()
 		local lastSig = nil
 		local lastAct = nil
 
-		-- BƯỚC 1: TELE BỆ STAT (NẾU BẬT) & LỌC WORTHINESS ĐẦU TIÊN
 		if cfg.autoFilter or cfg.autoTeleport then
 			local okInit, errInit = runInitialFilterAndPickFirst()
 			if not isRunning then return end
@@ -1695,7 +2063,6 @@ btnToggleRun.MouseButton1Click:Connect(function()
 			return true
 		end
 
-		-- BƯỚC 2: VÒNG LẶP KIỂM TRA CHỈ SỐ, QUAY & CHUYỂN ĐỔI
 		while isRunning do
 			local items = scanVisibleLabels()
 			if not isRunning then break end
@@ -1735,7 +2102,6 @@ btnToggleRun.MouseButton1Click:Connect(function()
 
 			local sig = buildSignature(items, pct, sss.hasTarget)
 
-			-- 1. Có SSS ở dòng đã bật -> Chuyển đổi + Xác nhận (bấm TOUCH không chặn luồng)
 			if sss.hasTarget then
 				if lastAct == "CONVERT" and sig == lastSig then
 					convertStall = convertStall + 1
@@ -1788,13 +2154,11 @@ btnToggleRun.MouseButton1Click:Connect(function()
 				continue
 			end
 
-			-- 2. % dưới mốc quay -> Đổi sang Slot #1
 			if pct < cfg.minPercent then
 				if not handleSwitch(pct .. "% dưới mốc " .. cfg.minPercent .. "%") then break end
 				continue
 			end
 
-			-- 3. Kiểm tra kẹt / hết Khối chỉ số
 			if lastAct == "ROLL" and sig == lastSig then
 				rollStall = rollStall + 1
 				addLog("Quay không đổi (" .. rollStall .. "/" .. cfg.maxStall .. ") | %: " .. pct .. "%")
@@ -1806,7 +2170,6 @@ btnToggleRun.MouseButton1Click:Connect(function()
 				rollStall = 0
 			end
 
-			-- 4. Tiếp tục quay
 			local btnRoll, itRoll = findRerollButton(items)
 			if not btnRoll then
 				setStatus("Không tìm thấy nút Reroll / Quay lại!")
