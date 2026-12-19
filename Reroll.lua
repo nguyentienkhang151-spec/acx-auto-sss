@@ -1,10 +1,9 @@
 -- AUTO STAT REROLL & TRANSFER - ANIME CRUSADERS X (Luau)
--- Bản tổng hợp 100% NO-TOUCH v3:
--- 1. Sửa isGuiVisible() không bỏ sót TextButton trong suốt (Hit)
--- 2. Tự dọn Search / Worthiness cũ + tự Clear lọc 1 lần nếu Collection ra 0 unit
--- 3. Bắt & in lỗi pcall khi conn:Fire() lỗi nil/input + thử fakeInput + dump cấu trúc Slot #1
--- 4. Tab CHẠY: Lọc Worthiness, chọn Slot #1, quay SSS, Convert + Confirm
--- 5. Tab CHUYỂN: Keep -> Sacrifice -> Chọn SSS + Transfer + Fuse
+-- Bản tổng hợp 100% NO-TOUCH v4:
+-- 1. Tab CHUYỂN ưu tiên bấm thẳng nút Select trước (tự nhớ event ăn), fallback Slot #1 -> Select
+-- 2. Thêm nút TEST SELECT ngay trong tab CHUYỂN để test trực tiếp trên màn Collection
+-- 3. Thử đủ 7 sự kiện (kể cả InputBegan+InputEnded & firesignal) + tối ưu nhẹ máy cho 25 FPS
+-- 4. Giữ sửa lỗi nút Hit trong suốt, tự Clear bộ lọc cũ & bắt lỗi pcall
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -101,6 +100,15 @@ local SLOT_EVENTS = {
 	"FS_Activated",
 	"FS_MouseButton1Click",
 }
+local SELECT_EVENTS = {
+	"Activated",
+	"MouseButton1Click",
+	"DOWN_UP",
+	"InputBegan",
+	"FS_Activated",
+	"FS_MouseButton1Click",
+	"FS_DownUp",
+}
 local slotEventIdx = 1
 
 local isRunning = false
@@ -114,6 +122,7 @@ local collectionFilteredOnce = false
 local didClearRetry = { KEEP = false, SACRIFICE = false }
 local pickingSide = "KEEP" -- "KEEP" hoặc "SACRIFICE"
 local detectedToggleEvent = nil
+local detectedSelectEvent = nil
 local logEntries = {}
 local MAX_LOGS = 90
 local cleanupConns = {}
@@ -468,7 +477,7 @@ end
 
 local function waitUntil(conditionFn, timeoutSec, stepSec)
 	local deadline = os.clock() + (timeoutSec or 1.5)
-	local interval = stepSec or 0.15
+	local interval = stepSec or 0.18
 	while os.clock() < deadline do
 		local res = conditionFn()
 		if res then return res end
@@ -500,7 +509,9 @@ local function scoreButtonConnections(btn)
 	if countEventConns(btn, "MouseButton1Down") > 0 or countEventConns(btn, "MouseButton1Up") > 0 then
 		score = score + 40
 	end
-	if countEventConns(btn, "InputBegan") > 0 then score = score + 20 end
+	if countEventConns(btn, "InputBegan") > 0 or countEventConns(btn, "InputEnded") > 0 then
+		score = score + 20
+	end
 	return score
 end
 
@@ -513,12 +524,12 @@ local function describeButtonConns(btn)
 		table.insert(parts, "D/U")
 	end
 	if countEventConns(btn, "InputBegan") > 0 then table.insert(parts, "IB") end
+	if countEventConns(btn, "InputEnded") > 0 then table.insert(parts, "IE") end
 	return (#parts > 0) and table.concat(parts, "+") or "0"
 end
 
--- Tự dò đúng GuiButton có gắn sự kiện thật (ưu tiên nút phủ >= 70% thẻ, bỏ qua nút phụ)
-local function findRealButtonNoTouch(targetObj, maxW, maxH)
-	if not targetObj or not targetObj.Parent then return nil end
+local function collectButtonCandidates(targetObj, maxW, maxH)
+	if not targetObj or not targetObj.Parent then return {} end
 	local wLimit = math.max(maxW or 420, (targetObj:IsA("GuiButton") and targetObj.AbsoluteSize.X + 2) or 0)
 	local hLimit = math.max(maxH or 280, (targetObj:IsA("GuiButton") and targetObj.AbsoluteSize.Y + 2) or 0)
 	local targetArea = targetObj:IsA("GuiObject") and (targetObj.AbsoluteSize.X * targetObj.AbsoluteSize.Y) or 0
@@ -590,10 +601,6 @@ local function findRealButtonNoTouch(targetObj, maxW, maxH)
 		end
 	end
 
-	if #candidates == 0 then
-		return targetObj:IsA("GuiButton") and targetObj or nil
-	end
-
 	table.sort(candidates, function(a, b)
 		if a.score ~= b.score then
 			return a.score > b.score
@@ -606,7 +613,19 @@ local function findRealButtonNoTouch(targetObj, maxW, maxH)
 		return math.abs(a.area - targetArea) < math.abs(b.area - targetArea)
 	end)
 
-	return candidates[1].btn
+	local out = {}
+	for _, c in ipairs(candidates) do
+		table.insert(out, c.btn)
+	end
+	return out
+end
+
+local function findRealButtonNoTouch(targetObj, maxW, maxH)
+	local cands = collectButtonCandidates(targetObj, maxW, maxH)
+	if #cands > 0 then
+		return cands[1]
+	end
+	return (targetObj and targetObj:IsA("GuiButton")) and targetObj or nil
 end
 
 local function logSlotStructure(slotObj)
@@ -636,7 +655,6 @@ local function logSlotStructure(slotObj)
 	addLog(table.concat(lines, " | "))
 end
 
--- Bắn listener và IN lỗi pcall thay vì nuốt lỗi âm thầm
 local function fireEventConns(btn, evName, seenFn, extraArg1, extraArg2)
 	local n, conns = countEventConns(btn, evName)
 	if n == 0 or not conns then return false end
@@ -767,9 +785,16 @@ local function fireInputBeganFallback(obj)
 		obj.AbsolutePosition.Y + obj.AbsoluteSize.Y * 0.5,
 		0
 	)
-	local fakeInput = {
+	local fakeBegin = {
 		UserInputType = Enum.UserInputType.MouseButton1,
 		UserInputState = Enum.UserInputState.Begin,
+		KeyCode = Enum.KeyCode.Unknown,
+		Position = pos,
+		Delta = Vector3.zero,
+	}
+	local fakeEnd = {
+		UserInputType = Enum.UserInputType.MouseButton1,
+		UserInputState = Enum.UserInputState.End,
 		KeyCode = Enum.KeyCode.Unknown,
 		Position = pos,
 		Delta = Vector3.zero,
@@ -778,14 +803,14 @@ local function fireInputBeganFallback(obj)
 	local cur = obj
 	for _ = 1, 4 do
 		if not cur or cur == playerGui or cur == CoreGui then break end
-		local ok, conns = pcall(function() return getconnections(cur.InputBegan) end)
-		if ok and type(conns) == "table" then
-			for _, conn in ipairs(conns) do
+		local okB, connsB = pcall(function() return getconnections(cur.InputBegan) end)
+		if okB and type(connsB) == "table" and #connsB > 0 then
+			for _, conn in ipairs(connsB) do
 				if conn.Enabled ~= false then
 					task.spawn(function()
-						local okF, errF = pcall(function() conn:Fire(fakeInput, false) end)
+						local okF, errF = pcall(function() conn:Fire(fakeBegin, false) end)
 						if not okF and type(conn.Function) == "function" then
-							okF, errF = pcall(conn.Function, fakeInput, false)
+							okF, errF = pcall(conn.Function, fakeBegin, false)
 						end
 						if not okF and errF ~= nil then
 							addLog("ERR IB(" .. cur.Name .. "): " .. string.sub(tostring(errF), 1, 90))
@@ -795,7 +820,23 @@ local function fireInputBeganFallback(obj)
 				end
 			end
 		end
-		if fired then break end
+		if fired then
+			task.wait(0.04)
+			local okE, connsE = pcall(function() return getconnections(cur.InputEnded) end)
+			if okE and type(connsE) == "table" then
+				for _, conn in ipairs(connsE) do
+					if conn.Enabled ~= false then
+						task.spawn(function()
+							local okF = pcall(function() conn:Fire(fakeEnd, false) end)
+							if not okF and type(conn.Function) == "function" then
+								pcall(conn.Function, fakeEnd, false)
+							end
+						end)
+					end
+				end
+			end
+			break
+		end
 		cur = cur.Parent
 	end
 	return fired
@@ -877,7 +918,7 @@ local function toggleFilterNoTouch(btn, wantOn, getStateFn)
 				fireButtonNoTouch(realBtn, ev, true, false)
 				local changed = waitUntil(function()
 					return getStateFn() == wantOn
-				end, 0.28, 0.04)
+				end, 0.28, 0.05)
 				if changed then
 					detectedToggleEvent = ev
 					return true
@@ -891,7 +932,7 @@ local function toggleFilterNoTouch(btn, wantOn, getStateFn)
 			fireButtonNoTouch(realBtn, ev, false, true)
 			local changed = waitUntil(function()
 				return getStateFn() == wantOn
-			end, 0.26, 0.04)
+			end, 0.26, 0.05)
 			if changed then
 				detectedToggleEvent = ev
 				return true
@@ -1455,7 +1496,7 @@ local function waitUnitSettleAfterPick()
 	waitUntil(function()
 		local cur = scanVisibleLabels()
 		return hasLoadedUnitOnStatPotential(cur) and (getWorthinessPercent(cur) ~= nil)
-	end, 1.2, 0.12)
+	end, 1.2, 0.18)
 end
 
 -- ==================== HELPER CHUNG CHO BẢNG FILTERS ====================
@@ -1698,7 +1739,6 @@ local function fillTextBoxValue(tb, valueStr)
 	return ok
 end
 
--- Dọn ô Search (và Worthiness cũ khi chạy Stat Transfer) để tránh ẩn sạch unit
 local function clearStaleSearchBoxes(scopeRoot, alsoClearWorthiness)
 	local root = scopeRoot or playerGui
 	for _, tb in ipairs(root:GetDescendants()) do
@@ -1864,6 +1904,142 @@ local function logCollectionScrolls()
 	addLog("Scroll đang hiện: " .. ((#info > 0) and table.concat(info, ", ") or "không thấy"))
 end
 
+-- ==================== DÒ & BẤM THẲNG NÚT SELECT (NO-TOUCH v4) ====================
+local function collectSelectCandidates(items)
+	local cam = workspace.CurrentCamera
+	local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+	local rowAnchorY = nil
+	for _, it in ipairs(items) do
+		if textMatchesExact(it.texts, { "cancel", "cosmetics", "hủy" }) and it.y >= vp.Y * 0.45 then
+			rowAnchorY = it.y
+			break
+		end
+	end
+
+	local matches = {}
+	local excl = { "unequip", "cancel", "no unit", "click to", "stat transfer", "keep", "sacrifice", "sell", "delete", "lock", "fuse", "transfer" }
+	for _, it in ipairs(items) do
+		local isExact = textMatchesExact(it.texts, { "select", "chọn" })
+		local isFallback = false
+		if not isExact and (not textMatchesAny(it.texts, excl)) then
+			local ok, raw = textMatchesAny(it.texts, { "select unit", "confirm", "pick" })
+			if ok and #raw <= 16 then
+				isFallback = true
+			end
+		end
+		if isExact or isFallback then
+			local inBottomRight = (it.y >= vp.Y * 0.45 and it.x >= vp.X * 0.35)
+			local nearRow = (rowAnchorY ~= nil) and (math.abs(it.y - rowAnchorY) <= 75)
+			table.insert(matches, {
+				it = it,
+				isExact = isExact,
+				inBottomRight = inBottomRight,
+				nearRow = nearRow,
+			})
+		end
+	end
+
+	if #matches == 0 then return {} end
+
+	table.sort(matches, function(a, b)
+		if a.isExact ~= b.isExact then return a.isExact end
+		if a.nearRow ~= b.nearRow then return a.nearRow end
+		if a.inBottomRight ~= b.inBottomRight then return a.inBottomRight end
+		return a.it.y > b.it.y
+	end)
+
+	local bestObj = matches[1].it.obj
+	local cands = collectButtonCandidates(bestObj, 340, 140)
+	if bestObj:IsA("GuiButton") then
+		local found = false
+		for _, c in ipairs(cands) do
+			if c == bestObj then found = true; break end
+		end
+		if not found then
+			table.insert(cands, bestObj)
+		end
+	end
+	if #cands == 0 then
+		local enc = findEnclosingButton(bestObj, matches[1].it.x, matches[1].it.y, 340, 140)
+		if enc then table.insert(cands, enc) end
+	end
+	return cands
+end
+
+local function clickSelectNoTouch(selCands, isClosedOverride)
+	if (not selCands) or #selCands == 0 then
+		return false, "không tìm thấy nút Select"
+	end
+
+	local evOrder = {}
+	if detectedSelectEvent then
+		table.insert(evOrder, detectedSelectEvent)
+	end
+	for _, ev in ipairs(SELECT_EVENTS) do
+		if ev ~= detectedSelectEvent then
+			table.insert(evOrder, ev)
+		end
+	end
+
+	local lastTried = "không có listener"
+	for idx, btn in ipairs(selCands) do
+		if btn and btn.Parent then
+			addLog(string.format("Select[%d/%d]: %s(%s) c=%s %dx%d",
+				idx, #selCands, btn.Name, btn.ClassName,
+				describeButtonConns(btn),
+				math.floor(btn.AbsoluteSize.X),
+				math.floor(btn.AbsoluteSize.Y)
+			))
+
+			for _, ev in ipairs(evOrder) do
+				local fired, info = false, nil
+				if ev == "InputBegan" then
+					fired = fireInputBeganFallback(btn)
+					info = "InputBegan+Ended"
+				elseif ev == "FS_Activated" then
+					fired, info = fireButtonNoTouch(btn, "Activated", false, true)
+				elseif ev == "FS_MouseButton1Click" then
+					fired, info = fireButtonNoTouch(btn, "MouseButton1Click", false, true)
+				elseif ev == "FS_DownUp" then
+					fired, info = fireButtonNoTouch(btn, "DOWN_UP", false, true)
+				else
+					fired, info = fireButtonNoTouch(btn, ev, true, false)
+				end
+
+				if fired then
+					lastTried = tostring(info)
+					local closed = waitUntil(function()
+						if isClosedOverride then
+							return isClosedOverride(btn)
+						end
+						if (not btn.Parent) or (not isHierarchyVisible(btn)) then
+							return true
+						end
+						return not isCollectionOpen(scanVisibleLabels())
+					end, 0.72, 0.22)
+					if closed then
+						detectedSelectEvent = ev
+						return true, lastTried
+					end
+				end
+			end
+		end
+	end
+
+	return false, lastTried
+end
+
+local function waitVerifySlotStillEmpty(targetSide)
+	local onTransfer = waitUntil(function()
+		return isStatTransferScreen(scanVisibleLabels())
+	end, 0.9, 0.22)
+	if onTransfer then
+		local vState = getTransferSlotState(scanVisibleLabels())
+		return (targetSide == "KEEP") and vState.keepEmpty or vState.sacrificeEmpty
+	end
+	return false
+end
+
 -- ==================== LỌC FILTERS CHO KEEP / SACRIFICE & PHA THỦ CÔNG ====================
 local function clickApplyAndWaitClose(modalRoot)
 	local applyBtn = findButtonExactInRoot(modalRoot, { "apply", "áp dụng" })
@@ -1873,15 +2049,17 @@ local function clickApplyAndWaitClose(modalRoot)
 	task.wait(0.15)
 	clickNoTouch(applyBtn)
 	local closed = waitUntil(function()
+		if (not applyBtn.Parent) or (not isHierarchyVisible(applyBtn)) then return true end
 		return not isFiltersModalOpen(scanVisibleLabels())
-	end, 1.3, 0.15)
+	end, 1.3, 0.20)
 
 	if not closed and applyBtn.Parent then
 		for _, altEv in ipairs({ "MouseButton1Click", "DOWN_UP" }) do
 			clickNoTouch(applyBtn, altEv)
 			closed = waitUntil(function()
+				if (not applyBtn.Parent) or (not isHierarchyVisible(applyBtn)) then return true end
 				return not isFiltersModalOpen(scanVisibleLabels())
-			end, 0.9, 0.15)
+			end, 0.9, 0.20)
 			if closed then break end
 		end
 	end
@@ -2152,7 +2330,7 @@ local function stepTransferOnce()
 				clickNoTouch(btnFilter, (ev ~= "AUTO") and ev or nil)
 				opened = waitUntil(function()
 					return isFiltersModalOpen(scanVisibleLabels())
-				end, 1.2, 0.15)
+				end, 1.3, 0.22)
 				if opened then break end
 			end
 			if not opened then
@@ -2161,7 +2339,30 @@ local function stepTransferOnce()
 			return true, "opened_filter"
 		end
 
-		-- Chờ lưới unit tải xong thay vì quét 1 phát rồi fail
+		local targetSide = pickingSide
+
+		-- Ưu tiên 1: Bấm thẳng nút Select (dùng unit đang hiện ở khung xem trước bên phải)
+		local selCands = collectSelectCandidates(items)
+		if #selCands > 0 then
+			addLog("Bước 3/3 (" .. targetSide .. "): Bấm thẳng Select (" .. #selCands .. " ứng viên)")
+			local closed, evSel = clickSelectNoTouch(selCands)
+			addLog("Kết quả Select: " .. tostring(closed) .. " [" .. tostring(evSel) .. "]")
+			if closed then
+				if waitVerifySlotStillEmpty(targetSide) then
+					addLog("Cảnh báo: Select đóng Collection nhưng " .. targetSide .. " vẫn trống.")
+					return false, targetSide .. " vẫn trống sau khi bấm Select (" .. tostring(evSel) .. ")"
+				end
+				collectionFilteredOnce = false
+				didClearRetry[targetSide] = false
+				pickingSide = (targetSide == "KEEP") and "SACRIFICE" or "KEEP"
+				return true, "selected_" .. string.lower(targetSide)
+			end
+			addLog("Select chưa đóng Collection -> dự phòng bấm Slot #1 rồi bấm Select lại.")
+		else
+			addLog("Chưa thấy nút Select -> thử bấm Slot #1 trước.")
+		end
+
+		-- Dự phòng 2: Chưa chọn sẵn unit / Select chưa ăn -> chọn Slot #1 rồi bấm Select lại
 		local slots, ownerScroll = nil, nil
 		waitUntil(function()
 			local s, sf = findUnitSlots()
@@ -2171,7 +2372,7 @@ local function stepTransferOnce()
 				return true
 			end
 			return false
-		end, 2.0, 0.20)
+		end, 2.0, 0.22)
 
 		if ownerScroll then
 			pcall(function() ownerScroll.CanvasPosition = Vector2.new(0, 0) end)
@@ -2181,44 +2382,36 @@ local function stepTransferOnce()
 
 		if (not slots) or #slots == 0 then
 			logCollectionScrolls()
-			if not didClearRetry[pickingSide] then
-				didClearRetry[pickingSide] = true
+			if not didClearRetry[targetSide] then
+				didClearRetry[targetSide] = true
 				local btnFilter = findButtonStrict(scanVisibleLabels(), { "filters", "bộ lọc" }, { "filters", "bộ lọc" }, nil, 20)
 				if btnFilter then
-					addLog("Collection trống 0 unit (" .. pickingSide .. ") -> mở Filters để Clear & lọc lại")
+					addLog("Collection trống 0 unit (" .. targetSide .. ") -> mở Filters để Clear & lọc lại")
 					clickNoTouch(btnFilter)
 					local opened = waitUntil(function()
 						return isFiltersModalOpen(scanVisibleLabels())
-					end, 1.2, 0.15)
+					end, 1.3, 0.22)
 					if opened then
-						return applyFiltersForSide(pickingSide, true)
+						return applyFiltersForSide(targetSide, true)
 					end
 				end
 			end
-			return false, "Không còn unit nào ở Slot #1 sau khi lọc & Clear (" .. pickingSide .. ")"
+			return false, "Không bấm được Select và không thấy Slot #1 (" .. targetSide .. ")"
 		end
 
 		local firstSlot = slots[1]
-		local targetSide = pickingSide
 		local evToTry = SLOT_EVENTS[slotEventIdx] or "Activated"
-		addLog("Bước 3/3 (" .. targetSide .. "): Chọn Slot #1 (" .. firstSlot.Name .. ") | thấy " .. #slots .. " unit | thử=" .. evToTry)
+		addLog("Dự phòng Slot #1 (" .. firstSlot.Name .. ") | thấy " .. #slots .. " unit | thử=" .. evToTry)
 		local okSlot, evSlot = clickSlotNoTouch(firstSlot, evToTry)
 		addLog("Kết quả Slot #1: " .. tostring(okSlot) .. " [" .. tostring(evSlot) .. "]")
 		task.wait(0.35)
 
 		local afterPickItems = scanVisibleLabels()
 		if not isCollectionOpen(afterPickItems) then
-			task.wait(0.35)
-			local verifyItems = scanVisibleLabels()
-			if isStatTransferScreen(verifyItems) then
-				local vState = getTransferSlotState(verifyItems)
-				local stillEmpty = (targetSide == "KEEP") and vState.keepEmpty or vState.sacrificeEmpty
-				if stillEmpty then
-					logSlotStructure(firstSlot)
-					slotEventIdx = (slotEventIdx % #SLOT_EVENTS) + 1
-					addLog("Cảnh báo: Collection đóng nhưng " .. targetSide .. " vẫn trống -> đổi sang " .. SLOT_EVENTS[slotEventIdx])
-					return false, targetSide .. " vẫn trống sau khi bấm Slot #1 (" .. tostring(evSlot) .. ")"
-				end
+			if waitVerifySlotStillEmpty(targetSide) then
+				logSlotStructure(firstSlot)
+				slotEventIdx = (slotEventIdx % #SLOT_EVENTS) + 1
+				return false, targetSide .. " vẫn trống sau khi bấm Slot #1 (" .. tostring(evSlot) .. ")"
 			end
 			collectionFilteredOnce = false
 			didClearRetry[targetSide] = false
@@ -2226,57 +2419,26 @@ local function stepTransferOnce()
 			return true, "selected_" .. string.lower(targetSide)
 		end
 
-		local btnSelect = findButtonStrict(
-			afterPickItems,
-			{ "select", "chọn" },
-			{ "select unit", "confirm", "equip", "pick", "use" },
-			{ "unequip", "cancel", "no unit", "click to", "stat transfer", "keep", "sacrifice", "sell", "delete", "lock", "fuse", "transfer" },
-			16
-		)
-		if btnSelect then
-			addLog("Chốt " .. targetSide .. " -> bấm Select (" .. btnSelect.Name .. "|" .. describeButtonConns(btnSelect) .. ")")
-			clickNoTouch(btnSelect)
-			local closed = waitUntil(function()
-				return not isCollectionOpen(scanVisibleLabels())
-			end, 1.4, 0.15)
-
-			if not closed and btnSelect.Parent then
-				for _, altEv in ipairs({ "MouseButton1Click", "DOWN_UP" }) do
-					addLog("Collection chưa đóng -> thử " .. altEv .. " trên Select")
-					clickNoTouch(btnSelect, altEv)
-					closed = waitUntil(function()
-						return not isCollectionOpen(scanVisibleLabels())
-					end, 1.0, 0.15)
-					if closed then break end
-				end
-			end
-
+		local selAfter = collectSelectCandidates(afterPickItems)
+		if #selAfter > 0 then
+			local closed, evSel = clickSelectNoTouch(selAfter)
+			addLog("Select sau Slot #1: " .. tostring(closed) .. " [" .. tostring(evSel) .. "]")
 			if closed then
-				task.wait(0.30)
-				local verifyItems = scanVisibleLabels()
-				if isStatTransferScreen(verifyItems) then
-					local vState = getTransferSlotState(verifyItems)
-					local stillEmpty = (targetSide == "KEEP") and vState.keepEmpty or vState.sacrificeEmpty
-					if stillEmpty then
-						logSlotStructure(firstSlot)
-						slotEventIdx = (slotEventIdx % #SLOT_EVENTS) + 1
-						addLog("Cảnh báo: Select đóng Collection nhưng " .. targetSide .. " vẫn trống -> đổi sang " .. SLOT_EVENTS[slotEventIdx])
-						return false, targetSide .. " vẫn trống sau khi Select"
-					end
+				if waitVerifySlotStillEmpty(targetSide) then
+					logSlotStructure(firstSlot)
+					slotEventIdx = (slotEventIdx % #SLOT_EVENTS) + 1
+					return false, targetSide .. " vẫn trống sau Select (" .. tostring(evSel) .. ")"
 				end
 				collectionFilteredOnce = false
 				didClearRetry[targetSide] = false
 				pickingSide = (targetSide == "KEEP") and "SACRIFICE" or "KEEP"
 				return true, "selected_" .. string.lower(targetSide)
 			end
-			logSlotStructure(firstSlot)
-			slotEventIdx = (slotEventIdx % #SLOT_EVENTS) + 1
-			return false, "Đã bấm Select nhưng Collection chưa đóng (" .. targetSide .. ")"
 		end
 
 		logSlotStructure(firstSlot)
 		slotEventIdx = (slotEventIdx % #SLOT_EVENTS) + 1
-		return false, "Không thấy nút Select sau khi bấm Slot #1 (đã thử " .. tostring(evSlot) .. ")"
+		return false, "Đã bấm Select nhưng Collection chưa đóng (" .. targetSide .. ")"
 	end
 
 	-- 4) Nền Stat Transfer
@@ -2288,7 +2450,7 @@ local function stepTransferOnce()
 				collectionFilteredOnce = false
 				local opened = waitUntil(function()
 					return isCollectionOpen(scanVisibleLabels()) or isFiltersModalOpen(scanVisibleLabels())
-				end, 1.5, 0.15)
+				end, 1.5, 0.22)
 				if opened then
 					return true, "opened_keep_pool"
 				end
@@ -2302,7 +2464,7 @@ local function stepTransferOnce()
 				collectionFilteredOnce = false
 				local opened = waitUntil(function()
 					return isCollectionOpen(scanVisibleLabels()) or isFiltersModalOpen(scanVisibleLabels())
-				end, 1.5, 0.15)
+				end, 1.5, 0.22)
 				if opened then
 					return true, "opened_sacrifice_pool"
 				end
@@ -2333,7 +2495,7 @@ local function stepTransferOnce()
 
 		local gotPopup = waitUntil(function()
 			return hasConfirmFusionPopup(scanVisibleLabels())
-		end, 1.8, 0.15)
+		end, 1.8, 0.22)
 
 		if gotPopup then
 			local popItems = scanVisibleLabels()
@@ -2438,7 +2600,7 @@ local btnMin = makeBtn(topBar, "_", Color3.fromRGB(51, 65, 85), UDim2.new(0, 30,
 local btnClose = makeBtn(topBar, "X", Color3.fromRGB(185, 28, 28), UDim2.new(0, 30, 0, 26), UDim2.new(1, -30, 0, 2))
 
 statusLbl = Instance.new("TextLabel")
-statusLbl.Text = "NO-TOUCH v3 sẵn sàng | %: -- | Roll: 0 | Chuyển: 0"
+statusLbl.Text = "NO-TOUCH v4 sẵn sàng | %: -- | Roll: 0 | Chuyển: 0"
 statusLbl.Size = UDim2.new(1, -14, 0, 32)
 statusLbl.Position = UDim2.new(0, 7, 0, 38)
 statusLbl.BackgroundColor3 = Color3.fromRGB(30, 41, 59)
@@ -2544,7 +2706,9 @@ local btnTrfDmg = makeBtn(pageTrf, "DMG: BẬT", Color3.fromRGB(4, 120, 87), UDi
 local btnTrfSpa = makeBtn(pageTrf, "SPA: BẬT", Color3.fromRGB(4, 120, 87), UDim2.new(0.32, 0, 0, 26), UDim2.new(0.34, 0, 0, 138))
 local btnTrfRng = makeBtn(pageTrf, "RNG: BẬT", Color3.fromRGB(4, 120, 87), UDim2.new(0.32, 0, 0, 26), UDim2.new(0.68, 0, 0, 138))
 
-local btnTelePadManual = makeBtn(pageTrf, "TELE BỆ STAT", Color3.fromRGB(51, 65, 85), UDim2.new(1, 0, 0, 24), UDim2.new(0, 0, 0, 170))
+local btnTestSelect = makeBtn(pageTrf, "TEST SELECT", Color3.fromRGB(21, 128, 61), UDim2.new(0.48, 0, 0, 24), UDim2.new(0, 0, 0, 170))
+local btnTelePadManual = makeBtn(pageTrf, "TELE BỆ STAT", Color3.fromRGB(51, 65, 85), UDim2.new(0.48, 0, 0, 24), UDim2.new(0.52, 0, 0, 170))
+btnTestSelect.TextSize = 11
 btnTelePadManual.TextSize = 11
 
 local pageCfg = Instance.new("ScrollingFrame")
@@ -2643,7 +2807,7 @@ logScroll.Parent = pageLog
 addCorner(logScroll, 6)
 
 logLbl = Instance.new("TextLabel")
-logLbl.Text = "Sẵn sàng (NO-TOUCH v3: sửa Hit trong suốt + tự Clear lọc cũ + bắt lỗi pcall)."
+logLbl.Text = "Sẵn sàng (NO-TOUCH v4: ưu tiên bấm thẳng Select + nút TEST SELECT)."
 logLbl.Size = UDim2.new(1, -10, 0, 0)
 logLbl.Position = UDim2.new(0, 5, 0, 5)
 logLbl.AutomaticSize = Enum.AutomaticSize.Y
@@ -2744,11 +2908,12 @@ btnCheckApi.MouseButton1Click:Connect(function()
 	local hasFS = (type(firesignal) == "function")
 	local hasCB = (type(setclipboard) == "function")
 	local msg = string.format(
-		"API | getconnections:%s | firesignal:%s | setclipboard:%s | ToggleEv:%s | SlotEv:%s",
-		hasGC and "OK" or "KHÔNG",
-		hasFS and "OK" or "KHÔNG",
-		hasCB and "OK" or "KHÔNG",
-		tostring(detectedToggleEvent or "chưa dò"),
+		"API | GC:%s | FS:%s | CB:%s | Toggle:%s | Select:%s | Slot:%s",
+		hasGC and "OK" or "X",
+		hasFS and "OK" or "X",
+		hasCB and "OK" or "X",
+		tostring(detectedToggleEvent or "?"),
+		tostring(detectedSelectEvent or "?"),
 		tostring(SLOT_EVENTS[slotEventIdx] or "Activated")
 	)
 	addLog(msg)
@@ -2809,6 +2974,26 @@ btnPhase1.MouseButton1Click:Connect(function() task.spawn(function() applyFilter
 btnPhase2.MouseButton1Click:Connect(function() task.spawn(function() applyFilterPhase(2) end) end)
 btnPhase3.MouseButton1Click:Connect(function() task.spawn(function() applyFilterPhase(3) end) end)
 
+btnTestSelect.MouseButton1Click:Connect(function()
+	task.spawn(function()
+		local cands = collectSelectCandidates(scanVisibleLabels())
+		if #cands == 0 then
+			setStatus("Không tìm thấy nút Select đang hiện!")
+			addLog("TEST SELECT: 0 ứng viên (hãy mở màn Collection trước)")
+			return
+		end
+		setStatus("Đang thử bấm Select (" .. #cands .. " ứng viên)...")
+		local closed, evUsed = clickSelectNoTouch(cands)
+		if closed then
+			setStatus("Select OK [" .. tostring(evUsed) .. "] -> đã đóng Collection!")
+			addLog("TEST SELECT thành công [" .. tostring(evUsed) .. "]")
+		else
+			setStatus("Select CHƯA đóng Collection (xem tab LOG)")
+			addLog("TEST SELECT thất bại | cuối cùng thử: " .. tostring(evUsed))
+		end
+	end)
+end)
+
 btnTelePadManual.MouseButton1Click:Connect(function()
 	task.spawn(function()
 		teleportToStatPad()
@@ -2861,7 +3046,7 @@ btnToggleTransfer.MouseButton1Click:Connect(function()
 	pickingSide = "KEEP"
 	btnToggleTransfer.Text = "DỪNG CHUYỂN STAT"
 	btnToggleTransfer.BackgroundColor3 = Color3.fromRGB(185, 28, 28)
-	addLog("Bắt đầu Auto Stat Transfer NO-TOUCH v3 (Keep -> Sacrifice -> Transfer)")
+	addLog("Bắt đầu Auto Stat Transfer NO-TOUCH v4 (Ưu tiên bấm thẳng Select)")
 
 	task.spawn(function()
 		local stalls = 0
@@ -2928,7 +3113,7 @@ local function openCollectionFromStatScreen()
 		local opened = waitUntil(function()
 			local nowItems = scanVisibleLabels()
 			return isCollectionOpen(nowItems) or isFiltersModalOpen(nowItems)
-		end, math.max(1.4, cfg.switchDelay + 0.6), 0.15)
+		end, math.max(1.4, cfg.switchDelay + 0.6), 0.22)
 
 		if opened then
 			return true, nil
@@ -2962,7 +3147,7 @@ local function applyWorthinessFilter(targetVal)
 
 			opened = waitUntil(function()
 				return isFiltersModalOpen(scanVisibleLabels())
-			end, math.max(1.5, cfg.filterDelay + 0.8), 0.15)
+			end, math.max(1.5, cfg.filterDelay + 0.8), 0.22)
 
 			if opened then break end
 		end
@@ -2981,7 +3166,7 @@ local function applyWorthinessFilter(targetVal)
 		scrollFiltersToBottom(sf)
 		local fItems = scanVisibleLabels()
 		return findWorthinessTextBox(fItems, modalRoot)
-	end, 2.0, 0.20)
+	end, 2.0, 0.22)
 
 	local filterItems = scanVisibleLabels()
 	local btnAtLeast = findButtonExactInRoot(modalRoot, { "at least", "ít nhất", "tối thiểu" })
@@ -3032,7 +3217,7 @@ local function pickFirstSlotInCollection()
 			return true
 		end
 		return false
-	end, 3.5, 0.20)
+	end, 3.5, 0.24)
 
 	if hasLoadedUnitOnStatPotential(scanVisibleLabels()) then
 		return true, nil
@@ -3076,7 +3261,7 @@ local function pickFirstSlotInCollection()
 
 		local loadedUnit = waitUntil(function()
 			return hasLoadedUnitOnStatPotential(scanVisibleLabels())
-		end, 1.4, 0.15)
+		end, 1.2, 0.22)
 
 		if loadedUnit then
 			addLog("Đã chọn xong Slot #1 -> chờ ổn định chỉ số...")
@@ -3086,20 +3271,15 @@ local function pickFirstSlotInCollection()
 
 		local checkSel = scanVisibleLabels()
 		if isCollectionOpen(checkSel) then
-			local btnSel = findButtonStrict(
-				checkSel,
-				{ "chọn", "select" },
-				{ "select unit", "confirm", "equip", "pick", "use" },
-				{ "unequip", "cancel", "no unit", "click to", "sell", "delete", "lock" },
-				16
-			)
-			if btnSel then
+			local selCands = collectSelectCandidates(checkSel)
+			if #selCands > 0 then
 				addLog("Bấm nút Select (" .. ev .. ") vì Collection chưa tự đóng")
-				clickNoTouch(btnSel, (ev ~= "AUTO" and ev ~= "InputBegan") and ev or nil)
-				local loadedAfterSel = waitUntil(function()
+				local closed, evSel = clickSelectNoTouch(selCands, function(b)
+					if (not b.Parent) or (not isHierarchyVisible(b)) then return true end
 					return hasLoadedUnitOnStatPotential(scanVisibleLabels())
-				end, 1.2, 0.15)
-				if loadedAfterSel then
+				end)
+				if closed then
+					addLog("Select (tab CHẠY) thành công [" .. tostring(evSel) .. "]")
 					waitUnitSettleAfterPick()
 					return true, nil
 				end
@@ -3252,7 +3432,7 @@ btnToggleRun.MouseButton1Click:Connect(function()
 	switchCount = 0
 	btnToggleRun.Text = "DỪNG QUAY"
 	btnToggleRun.BackgroundColor3 = Color3.fromRGB(185, 28, 28)
-	addLog("Bắt đầu chạy NO-TOUCH v3 | Min %: " .. cfg.minPercent .. "%")
+	addLog("Bắt đầu chạy NO-TOUCH v4 | Min %: " .. cfg.minPercent .. "%")
 
 	task.spawn(function()
 		local rollStall = 0
@@ -3330,7 +3510,7 @@ btnToggleRun.MouseButton1Click:Connect(function()
 			if isRunning then
 				local btnConfirm = waitUntil(function()
 					return findConfirmButton(scanVisibleLabels())
-				end, math.max(cfg.confirmDelay + 0.6, 1.3), 0.12)
+				end, math.max(cfg.confirmDelay + 0.6, 1.3), 0.18)
 				if btnConfirm then
 					setStatus("Đang Confirm / Xác nhận...")
 					addLog("Confirm")
@@ -3429,4 +3609,4 @@ btnToggleRun.MouseButton1Click:Connect(function()
 	end)
 end)
 
-addLog("Đã tải bản chính 100% NO-TOUCH v3 (sửa nút Hit trong suốt, tự Clear bộ lọc cũ & bắt lỗi pcall).")
+addLog("Đã tải bản chính 100% NO-TOUCH v4 (ưu tiên bấm thẳng Select + TEST SELECT).")
