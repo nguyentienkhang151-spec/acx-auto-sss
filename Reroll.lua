@@ -1,9 +1,10 @@
 -- AUTO STAT REROLL & TRANSFER - ANIME CRUSADERS X (Luau)
--- Bản tổng hợp v6.1 (NO-TOUCH + TOUCH CHO COLLECTION, FALLBACK SACRIFICE & NÚT CONVERT):
--- 1. Nút Convert bên tab CHẠY chuyển sang dùng Touch (VirtualInputManager, tự dò TOUCH/MOUSE + alt inset, dự phòng NO-TOUCH nếu thiếu VIM)
--- 2. Sửa dò nút thẻ Damage/SPA/Range bên Sacrifice (nới width/depth, chống ghi đè nil, hỗ trợ InputBegan + Touch fallback)
--- 3. Tab CHUYỂN dùng radio chọn 1 stat SSS duy nhất (DMG / SPA / RNG) -> Filters SACRIFICE chỉ bật đúng 1 ô SSS đó
--- 4. Giữ NO-TOUCH cho Filters/Reroll/Confirm/Transfer/Fuse; Touch riêng cho Collection (Slot #1 & Select), Convert và fallback dòng Sacrifice
+-- Bản tổng hợp v6.2 (FIX QUÉT WORTHINESS ĐA CLONE + TOUCH CONVERT + FALLBACK SACRIFICE):
+-- 1. Sửa dò/quét Worthiness (mở rộng getFiltersModalRoot EN/VN & scale nhỏ, quét đa nấc cuộn trong modalRoot, retry 1 lần, debug TextBox)
+-- 2. Nút Convert bên tab CHẠY dùng Touch (VirtualInputManager, tự dò TOUCH/MOUSE + alt inset, dự phòng NO-TOUCH nếu thiếu VIM)
+-- 3. Sửa dò nút thẻ Damage/SPA/Range bên Sacrifice (nới width/depth, chống ghi đè nil, hỗ trợ InputBegan + Touch fallback)
+-- 4. Tab CHUYỂN dùng radio chọn 1 stat SSS duy nhất (DMG / SPA / RNG) -> Filters SACRIFICE chỉ bật đúng 1 ô SSS đó
+-- 5. Giữ NO-TOUCH cho Filters/Reroll/Confirm/Transfer/Fuse; Touch riêng cho Collection (Slot #1 & Select), Convert và fallback dòng Sacrifice
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -974,12 +975,13 @@ local function ensureVisibleInScroll(sf, targetObj)
 	end
 	local sfCy = sfTop + sf.AbsoluteSize.Y * 0.5
 	local deltaY = tCy - sfCy
-	local maxY = math.max(0, sf.AbsoluteCanvasSize.Y - sf.AbsoluteSize.Y)
+	local contentH = math.max(sf.AbsoluteCanvasSize.Y, sf.CanvasSize.Y.Offset)
+	local maxY = math.max(0, contentH - sf.AbsoluteSize.Y)
 	if maxY <= 0 then return end
 	pcall(function()
 		sf.CanvasPosition = Vector2.new(sf.CanvasPosition.X, math.clamp(sf.CanvasPosition.Y + deltaY, 0, maxY))
 	end)
-	task.wait(0.14)
+	task.wait(0.16)
 end
 
 -- ==================== TỰ TELE TỚI VÙNG TRÒN STAT CUBE ====================
@@ -1038,11 +1040,15 @@ local function teleportToStatPad()
 	return true, nil
 end
 
--- ==================== LOGIC ĐỌC CHỈ SỐ ====================
+-- ==================== LOGIC ĐỌC CHỈ SỐ (ĐÃ TỐI ƯU ĐA CLONE) ====================
 local function getWorthinessPercent(items)
+	local cam = workspace.CurrentCamera
+	local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+	local maxDy = math.max(120, vp.Y * 0.22)
+
 	local anchorY = nil
 	for _, it in ipairs(items) do
-		if textMatchesAny(it.texts, { "giá trị xứng đáng", "xứng đáng", "worthiness" }) then
+		if textMatchesAny(it.texts, { "giá trị xứng đáng", "độ xứng đáng", "xứng đáng", "worthiness" }) then
 			anchorY = it.y
 			break
 		end
@@ -1050,13 +1056,16 @@ local function getWorthinessPercent(items)
 
 	local candidates = {}
 	for _, it in ipairs(items) do
-		for _, txt in ipairs(it.texts) do
-			if not string.find(txt, "%+%s*%d") then
-				local numStr = string.match(txt, "(%d+%.?%d*)%s*%%")
-				if numStr then
-					local val = tonumber(numStr)
-					if val then
-						table.insert(candidates, { val = val, y = it.y })
+		local isChanceLabel = textMatchesAny(it.texts, { "chance", "odds", "rate", "tỉ lệ", "tỷ lệ", "luck" })
+		if not isChanceLabel then
+			for _, txt in ipairs(it.texts) do
+				if not string.find(txt, "%+%s*%d") then
+					local numStr = string.match(txt, "(%d+%.?%d*)%s*%%")
+					if numStr then
+						local val = tonumber(numStr)
+						if val then
+							table.insert(candidates, { val = val, y = it.y })
+						end
 					end
 				end
 			end
@@ -1069,7 +1078,7 @@ local function getWorthinessPercent(items)
 		local bestVal, minDy = nil, 99999
 		for _, c in ipairs(candidates) do
 			local dy = math.abs(c.y - anchorY)
-			if dy <= 110 and dy < minDy then
+			if dy <= maxDy and dy < minDy then
 				minDy = dy
 				bestVal = c.val
 			end
@@ -1212,34 +1221,49 @@ local function buildSignature(items, pct, hasTarget)
 	return tostring(pct or "NA") .. "#" .. (hasTarget and "1" or "0") .. "#" .. table.concat(parts, "|")
 end
 
--- ==================== NHẬN DIỆN POPUP FILTERS & MÀN HÌNH ====================
+-- ==================== NHẬN DIỆN POPUP FILTERS & MÀN HÌNH (ĐÃ MỞ RỘNG EN/VN) ====================
 local function getFiltersModalRoot()
 	for _, inst in ipairs(playerGui:GetDescendants()) do
 		if (inst:IsA("TextButton") or inst:IsA("TextLabel")) and isGuiVisible(inst) and inst.TextTransparency < 0.95 then
-			if textMatchesExact(getObjTexts(inst), { "apply", "áp dụng" }) then
+			if textMatchesExact(getObjTexts(inst), { "apply", "áp dụng", "ap dung" }) then
 				local p = inst.Parent
-				for _ = 1, 9 do
+				for _ = 1, 12 do
 					if not p or p == playerGui or p == CoreGui then break end
-					if p:IsA("GuiObject") and p.Visible and p.AbsoluteSize.X >= 300 and p.AbsoluteSize.Y >= 180 then
+					if p:IsA("GuiObject") and p.Visible and p.AbsoluteSize.X >= 200 and p.AbsoluteSize.Y >= 140 then
 						if not (p:IsA("CanvasGroup") and p.GroupTransparency >= 0.95) then
-							local hasClear, hasSection = false, false
+							local hasClear, hasSection, hasScroll, hasBox = false, false, false, false
 							for _, d in ipairs(p:GetDescendants()) do
-								if (d:IsA("TextLabel") or d:IsA("TextButton")) and d.Visible then
+								if d:IsA("ScrollingFrame") and d.Visible then
+									hasScroll = true
+								elseif d:IsA("TextBox") and d.Visible then
+									hasBox = true
+								elseif (d:IsA("TextLabel") or d:IsA("TextButton")) and d.Visible then
 									local t = cleanLower(d.Text)
-									if t == "clear" or t == "reset" or t == "xóa" then
+									if t == "clear" or t == "reset" or t == "xóa" or t == "xoá" or t == "đặt lại" then
 										hasClear = true
 									end
 									if string.find(t, "trading", 1, true)
+										or string.find(t, "giao dịch", 1, true)
 										or string.find(t, "stat grades", 1, true)
+										or string.find(t, "hạng chỉ số", 1, true)
+										or string.find(t, "cấp chỉ số", 1, true)
 										or t == "rarity"
+										or string.find(t, "độ hiếm", 1, true)
 										or string.find(t, "worthiness", 1, true)
+										or string.find(t, "xứng đáng", 1, true)
+										or string.find(t, "at least", 1, true)
+										or string.find(t, "ít nhất", 1, true)
+										or string.find(t, "tối thiểu", 1, true)
 										or string.find(t, "stat %", 1, true)
-										or t == "status" then
+										or string.find(t, "tỉ lệ chỉ số", 1, true)
+										or string.find(t, "tỷ lệ chỉ số", 1, true)
+										or t == "status"
+										or string.find(t, "trạng thái", 1, true) then
 										hasSection = true
 									end
 								end
 							end
-							if hasClear and hasSection then
+							if hasClear and (hasSection or (hasScroll and hasBox)) then
 								return p
 							end
 						end
@@ -1256,7 +1280,7 @@ local function isFiltersModalOpen(items)
 	if items then
 		local hasApply = false
 		for _, it in ipairs(items) do
-			if textMatchesExact(it.texts, { "apply", "áp dụng" }) then
+			if textMatchesExact(it.texts, { "apply", "áp dụng", "ap dung" }) then
 				hasApply = true
 				break
 			end
@@ -1501,7 +1525,7 @@ local function waitUnitSettleAfterPick()
 	waitUntil(function()
 		local cur = scanVisibleLabels()
 		return hasLoadedUnitOnStatPotential(cur) and (getWorthinessPercent(cur) ~= nil)
-	end, 1.2, 0.18)
+	end, 1.4, 0.18)
 end
 
 -- ==================== MODULE TOUCH RIÊNG CHO COLLECTION, CONVERT & FALLBACK ====================
@@ -1857,6 +1881,26 @@ local function findButtonExactInRoot(root, targets)
 	return nil
 end
 
+local function findButtonInRootHierarchy(root, targets)
+	if not root then return nil end
+	local list = (type(targets) == "table") and targets or { targets }
+	for _, d in ipairs(root:GetDescendants()) do
+		if d:IsA("GuiButton") and isHierarchyVisible(d) then
+			if textMatchesExact(getObjTexts(d), list) then
+				return d
+			end
+			for _, child in ipairs(d:GetDescendants()) do
+				if (child:IsA("TextLabel") or child:IsA("TextButton")) and child.Visible then
+					if textMatchesExact(getObjTexts(child), list) then
+						return d
+					end
+				end
+			end
+		end
+	end
+	return nil
+end
+
 local function findTradeableButton(modalRoot)
 	if not modalRoot then return nil end
 	for _, d in ipairs(modalRoot:GetDescendants()) do
@@ -1881,7 +1925,7 @@ local function findStatGradesBounds(sf)
 		if (d:IsA("TextLabel") or d:IsA("TextButton")) and d.Visible then
 			local t = cleanLower(d.Text)
 			local cy = d.AbsolutePosition.Y + d.AbsoluteSize.Y * 0.5
-			if string.find(t, "stat grades", 1, true) then
+			if string.find(t, "stat grades", 1, true) or string.find(t, "hạng chỉ số", 1, true) then
 				if (not foundHeader) or cy < minY then
 					minY = cy
 					foundHeader = true
@@ -1897,7 +1941,9 @@ local function findStatGradesBounds(sf)
 			if cy > minY + 10 then
 				if string.find(t, "stat %", 1, true)
 					or string.find(t, "worthiness", 1, true)
-					or t == "status" then
+					or string.find(t, "xứng đáng", 1, true)
+					or t == "status"
+					or string.find(t, "trạng thái", 1, true) then
 					if cy < maxY then
 						maxY = cy
 					end
@@ -1982,82 +2028,172 @@ end
 local function scrollFiltersToTop(sf)
 	if not sf then return end
 	pcall(function() sf.CanvasPosition = Vector2.new(0, 0) end)
-	task.wait(0.28)
+	task.wait(0.24)
 end
 
-local function scrollFiltersToBottom(sf)
+local function scrollFiltersToRatio(sf, ratio, waitSec)
 	local targetSf = sf
-	if not targetSf then
+	if (not targetSf) or (not targetSf.Parent) then
 		local modalRoot = getFiltersModalRoot()
 		targetSf = findFiltersScrollFrame(modalRoot)
 	end
 	if not targetSf then return false end
-	local maxY = targetSf.AbsoluteCanvasSize.Y - targetSf.AbsoluteSize.Y
-	if maxY > 0 then
-		pcall(function()
-			targetSf.CanvasPosition = Vector2.new(0, maxY)
-		end)
-	else
-		pcall(function()
-			targetSf.CanvasPosition = Vector2.new(0, 2500)
-		end)
-	end
-	task.wait(0.32)
+	local r = math.clamp(ratio or 1.0, 0, 1)
+	local contentH = math.max(targetSf.AbsoluteCanvasSize.Y, targetSf.CanvasSize.Y.Offset)
+	local maxY = contentH - targetSf.AbsoluteSize.Y
+	pcall(function()
+		if maxY > 0 then
+			targetSf.CanvasPosition = Vector2.new(0, math.floor(maxY * r + 0.5))
+		else
+			targetSf.CanvasPosition = Vector2.new(0, math.floor(2500 * r + 0.5))
+		end
+	end)
+	task.wait(waitSec or 0.15)
 	return true
 end
 
-local function findWorthinessTextBox(items, modalRoot)
-	local anchorY = nil
-	for _, it in ipairs(items) do
-		if textMatchesAny(it.texts, { "worthiness", "at least or exactly", "giá trị xứng đáng", "ít nhất" }) then
-			anchorY = it.y
-			break
-		end
+local function scrollFiltersToBottom(sf)
+	return scrollFiltersToRatio(sf, 1.0, 0.22)
+end
+
+local function findWorthinessTextBox(_, modalRoot)
+	local scope = (modalRoot and modalRoot.Parent) and modalRoot or getFiltersModalRoot()
+	if not scope then
+		return nil, 0
 	end
 
-	local searchScope = modalRoot or playerGui
-	local bestNear, minDy = nil, 99999
-	for _, inst in ipairs(searchScope:GetDescendants()) do
-		if inst:IsA("TextBox") and inst.Visible then
-			local ph = cleanLower(inst.PlaceholderText or "")
-			local isOtherBox = string.find(ph, "search", 1, true)
-				or string.find(ph, "tìm kiếm", 1, true)
-				or string.find(ph, "17.5", 1, true)
-			if not isOtherBox then
-				if string.find(ph, "150", 1, true)
-					or string.find(ph, "0-400", 1, true)
-					or string.find(ph, "e.g.", 1, true)
-					or string.find(ph, "worthiness", 1, true) then
-					return inst
-				end
-				if anchorY then
-					local cy = inst.AbsolutePosition.Y + inst.AbsoluteSize.Y * 0.5
-					local dy = math.abs(cy - anchorY)
-					if dy <= 130 and dy < minDy then
-						minDy = dy
-						bestNear = inst
-					end
+	local worthAnchors = {}
+	local badAnchors = {}
+	for _, d in ipairs(scope:GetDescendants()) do
+		if (d:IsA("TextLabel") or d:IsA("TextButton")) and (not isOwnBotGui(d)) and isHierarchyVisible(d) then
+			local texts = getObjTexts(d)
+			if #texts > 0 then
+				local cy = d.AbsolutePosition.Y + d.AbsoluteSize.Y * 0.5
+				if textMatchesAny(texts, { "worthiness", "at least or exactly", "giá trị xứng đáng", "độ xứng đáng", "xứng đáng", "ít nhất hoặc chính xác" }) then
+					table.insert(worthAnchors, cy)
+				elseif textMatchesAny(texts, { "stat %", "tỉ lệ chỉ số", "tỷ lệ chỉ số", "stat grades", "hạng chỉ số", "cấp chỉ số", "search", "tìm kiếm" }) then
+					table.insert(badAnchors, cy)
 				end
 			end
 		end
 	end
 
-	return bestNear
+	local maxDy = math.max(180, scope.AbsoluteSize.Y * 0.42)
+	local boxes = {}
+	for _, inst in ipairs(scope:GetDescendants()) do
+		if inst:IsA("TextBox") and (not isOwnBotGui(inst)) and isHierarchyVisible(inst) then
+			table.insert(boxes, inst)
+			local ph = cleanLower(inst.PlaceholderText or "")
+			local nm = cleanLower(inst.Name)
+			local isOtherBox = string.find(ph, "search", 1, true)
+				or string.find(ph, "tìm kiếm", 1, true)
+				or string.find(nm, "search", 1, true)
+				or string.find(ph, "17.5", 1, true)
+				or string.find(ph, "stat %", 1, true)
+				or string.find(ph, "tỉ lệ", 1, true)
+				or string.find(ph, "tỷ lệ", 1, true)
+				or string.find(ph, "tên", 1, true)
+				or string.find(ph, "name", 1, true)
+			if not isOtherBox then
+				if string.find(ph, "150", 1, true)
+					or string.find(ph, "0-400", 1, true)
+					or string.find(ph, "0–400", 1, true)
+					or string.find(ph, "0 - 400", 1, true)
+					or (string.find(ph, "e.g.", 1, true) and not string.find(ph, "%", 1, true))
+					or (string.find(ph, "ví dụ", 1, true) and not string.find(ph, "%", 1, true))
+					or string.find(ph, "worthiness", 1, true)
+					or string.find(ph, "xứng đáng", 1, true)
+					or string.find(nm, "worth", 1, true) then
+					return inst, #boxes
+				end
+			end
+		end
+	end
+
+	if #worthAnchors > 0 then
+		local bestNear, bestScore = nil, math.huge
+		for _, inst in ipairs(boxes) do
+			local ph = cleanLower(inst.PlaceholderText or "")
+			local nm = cleanLower(inst.Name)
+			local isOtherBox = string.find(ph, "search", 1, true)
+				or string.find(ph, "tìm kiếm", 1, true)
+				or string.find(nm, "search", 1, true)
+				or string.find(ph, "17.5", 1, true)
+			if not isOtherBox then
+				local cy = inst.AbsolutePosition.Y + inst.AbsoluteSize.Y * 0.5
+				local minWorthDy = math.huge
+				for _, ay in ipairs(worthAnchors) do
+					local dy = math.abs(cy - ay)
+					if dy < minWorthDy then
+						minWorthDy = dy
+					end
+				end
+				local minBadDy = math.huge
+				for _, by in ipairs(badAnchors) do
+					local dy = math.abs(cy - by)
+					if dy < minBadDy then
+						minBadDy = dy
+					end
+				end
+				if minWorthDy <= maxDy and minWorthDy <= minBadDy + 6 then
+					if minWorthDy < bestScore then
+						bestScore = minWorthDy
+						bestNear = inst
+					end
+				end
+			end
+		end
+		if bestNear then
+			return bestNear, #boxes
+		end
+	end
+
+	return nil, #boxes
+end
+
+local function dumpWorthinessDebug(modalRoot)
+	local scope = (modalRoot and modalRoot.Parent) and modalRoot or playerGui
+	local infos = {}
+	for _, d in ipairs(scope:GetDescendants()) do
+		if d:IsA("TextBox") and (not isOwnBotGui(d)) and isHierarchyVisible(d) then
+			table.insert(infos, string.format("%s(ph='%s',txt='%s',y=%d)",
+				d.Name,
+				string.sub(tostring(d.PlaceholderText or ""), 1, 16),
+				string.sub(tostring(d.Text or ""), 1, 10),
+				math.floor(d.AbsolutePosition.Y)
+			))
+			if #infos >= 6 then break end
+		end
+	end
+	addLog("Debug Worthiness [modal=" .. (modalRoot and modalRoot.Name or "NIL") .. "] TextBox(" .. #infos .. "): " .. ((#infos > 0) and table.concat(infos, "; ") or "không thấy"))
 end
 
 local function fillTextBoxValue(tb, valueStr)
 	if not tb or not tb.Parent then return false end
-	local ok = pcall(function()
-		tb:CaptureFocus()
-		task.wait(0.08)
-		tb.Text = valueStr
-		task.wait(0.08)
-		tb:ReleaseFocus(true)
-		task.wait(0.05)
-		if tb.Text ~= valueStr then
+	local ok = false
+	for attempt = 1, 2 do
+		ok = pcall(function()
+			tb:CaptureFocus()
+			task.wait(0.10)
 			tb.Text = valueStr
+			task.wait(0.10)
+			if tb.Text ~= valueStr then
+				tb.Text = valueStr
+			end
+			tb:ReleaseFocus(attempt == 1)
+			task.wait(0.10)
+			if tb.Text ~= valueStr then
+				tb.Text = valueStr
+			end
+		end)
+		if ok and tb.Text == valueStr then
+			return true
 		end
-	end)
+		task.wait(0.08)
+	end
+	if tb.Parent and tb.Text ~= valueStr then
+		addLog("Lưu ý: ô nhập bị đổi thành '" .. tostring(tb.Text) .. "' (cần '" .. tostring(valueStr) .. "')")
+	end
 	return ok
 end
 
@@ -2076,8 +2212,10 @@ local function clearStaleSearchBoxes(scopeRoot, alsoClearWorthiness)
 			elseif alsoClearWorthiness and (
 				string.find(ph, "150", 1, true)
 				or string.find(ph, "0-400", 1, true)
+				or string.find(ph, "0–400", 1, true)
 				or string.find(ph, "worthiness", 1, true)
-				or string.find(ph, "e.g.", 1, true)
+				or string.find(ph, "xứng đáng", 1, true)
+				or (string.find(ph, "e.g.", 1, true) and not string.find(ph, "%", 1, true))
 			) then
 				local oldTxt = tb.Text
 				fillTextBoxValue(tb, "")
@@ -2380,7 +2518,8 @@ end
 
 -- ==================== LỌC FILTERS (SACRIFICE CHỈ BẬT 1 Ô SSS DUY NHẤT) ====================
 local function clickApplyAndWaitClose(modalRoot)
-	local applyBtn = findButtonExactInRoot(modalRoot, { "apply", "áp dụng" })
+	local targetRoot = (modalRoot and modalRoot.Parent) and modalRoot or getFiltersModalRoot()
+	local applyBtn = findButtonExactInRoot(targetRoot, { "apply", "áp dụng", "ap dung" })
 	if not applyBtn then
 		return false, "Không thấy nút Apply trong Filters"
 	end
@@ -2389,7 +2528,7 @@ local function clickApplyAndWaitClose(modalRoot)
 	local closed = waitUntil(function()
 		if (not applyBtn.Parent) or (not isHierarchyVisible(applyBtn)) then return true end
 		return not isFiltersModalOpen(scanVisibleLabels())
-	end, 1.3, 0.20)
+	end, 1.8, 0.20)
 
 	if not closed and applyBtn.Parent then
 		for _, altEv in ipairs({ "MouseButton1Click", "DOWN_UP" }) do
@@ -2397,7 +2536,7 @@ local function clickApplyAndWaitClose(modalRoot)
 			closed = waitUntil(function()
 				if (not applyBtn.Parent) or (not isHierarchyVisible(applyBtn)) then return true end
 				return not isFiltersModalOpen(scanVisibleLabels())
-			end, 0.9, 0.20)
+			end, 1.1, 0.20)
 			if closed then break end
 		end
 	end
@@ -2431,7 +2570,7 @@ local function applyFiltersForSide(side, doClearFirst)
 	local sf = findFiltersScrollFrame(modalRoot)
 
 	if doClearFirst then
-		local clearBtn = findButtonExactInRoot(modalRoot, { "clear", "reset", "xóa", "đặt lại" })
+		local clearBtn = findButtonExactInRoot(modalRoot, { "clear", "reset", "xóa", "xoá", "đặt lại" })
 		if clearBtn then
 			addLog("Đã bấm Clear bộ lọc cũ (" .. side .. ")")
 			clickNoTouch(clearBtn)
@@ -2603,7 +2742,7 @@ local function applyFilterPhase(phaseNum)
 	return false
 end
 
--- ==================== DÒ & CHỌN THẺ STAT DÒNG SACRIFICE (BẢN SỬA v6) ====================
+-- ==================== DÒ & CHỌN THẺ STAT DÒNG SACRIFICE ====================
 local function matchStatKeyFromTexts(texts)
 	for _, t in ipairs(texts) do
 		local low = cleanLower(t)
@@ -2722,7 +2861,6 @@ local function resolveStatCardTarget(row, midX)
 		end
 	end
 
-	-- Quét dự phòng theo tọa độ (nếu nút overlay nằm tách nhánh khỏi label)
 	if #btnCands == 0 and #probes > 0 then
 		local rootGui = probes[1]:FindFirstAncestorOfClass("ScreenGui") or playerGui
 		for _, inst in ipairs(rootGui:GetDescendants()) do
@@ -2929,7 +3067,7 @@ local function stepTransferOnce()
 				clickNoTouch(btnFilter, (ev ~= "AUTO") and ev or nil)
 				opened = waitUntil(function()
 					return isFiltersModalOpen(scanVisibleLabels())
-				end, 1.3, 0.22)
+				end, 1.5, 0.22)
 				if opened then break end
 			end
 			if not opened then
@@ -2990,7 +3128,7 @@ local function stepTransferOnce()
 					clickNoTouch(btnFilter)
 					local opened = waitUntil(function()
 						return isFiltersModalOpen(scanVisibleLabels())
-					end, 1.3, 0.22)
+					end, 1.5, 0.22)
 					if opened then
 						return applyFiltersForSide(targetSide, true)
 					end
@@ -3222,7 +3360,7 @@ do
 end
 
 statusLbl = Instance.new("TextLabel")
-statusLbl.Text = "v6.1 sẵn sàng (Touch Convert | Lọc 1 stat SSS) | Roll: 0"
+statusLbl.Text = "v6.2 sẵn sàng (Fix Worthiness đa clone | Touch Convert) | Roll: 0"
 statusLbl.Size = UDim2.new(1, -14, 0, 32)
 statusLbl.Position = UDim2.new(0, 7, 0, 38)
 statusLbl.BackgroundColor3 = Color3.fromRGB(30, 41, 59)
@@ -3365,7 +3503,7 @@ do
 	addCorner(logScroll, 6)
 
 	logLbl = Instance.new("TextLabel")
-	logLbl.Text = "Sẵn sàng (v6.1: Touch Convert + Fix thẻ Sacrifice + lọc SACRIFICE chỉ bật 1 stat SSS)."
+	logLbl.Text = "Sẵn sàng (v6.2: Fix Worthiness đa clone + Touch Convert + Fix thẻ Sacrifice)."
 	logLbl.Size = UDim2.new(1, -10, 0, 0)
 	logLbl.Position = UDim2.new(0, 5, 0, 5)
 	logLbl.AutomaticSize = Enum.AutomaticSize.Y
@@ -3692,7 +3830,7 @@ ui.btnToggleTransfer.MouseButton1Click:Connect(function()
 	pickingSide = "KEEP"
 	ui.btnToggleTransfer.Text = "DỪNG CHUYỂN STAT"
 	ui.btnToggleTransfer.BackgroundColor3 = Color3.fromRGB(185, 28, 28)
-	addLog("Bắt đầu Auto Stat Transfer v6.1 | Lọc & chuyển 1 stat: " .. getActiveTransferKey() .. " SSS")
+	addLog("Bắt đầu Auto Stat Transfer v6.2 | Lọc & chuyển 1 stat: " .. getActiveTransferKey() .. " SSS")
 
 	task.spawn(function()
 		local stalls = 0
@@ -3759,7 +3897,7 @@ local function openCollectionFromStatScreen()
 		local opened = waitUntil(function()
 			local nowItems = scanVisibleLabels()
 			return isCollectionOpen(nowItems) or isFiltersModalOpen(nowItems)
-		end, math.max(1.4, cfg.switchDelay + 0.6), 0.22)
+		end, math.max(1.6, cfg.switchDelay + 0.8), 0.22)
 
 		if opened then
 			return true, nil
@@ -3793,7 +3931,7 @@ local function applyWorthinessFilter(targetVal)
 
 			opened = waitUntil(function()
 				return isFiltersModalOpen(scanVisibleLabels())
-			end, math.max(1.5, cfg.filterDelay + 0.8), 0.22)
+			end, math.max(2.0, cfg.filterDelay + 1.0), 0.22)
 
 			if opened then break end
 		end
@@ -3803,38 +3941,64 @@ local function applyWorthinessFilter(targetVal)
 		end
 	end
 
-	task.wait(0.25)
+	task.wait(0.28)
 
 	local modalRoot = getFiltersModalRoot()
 	local sf = findFiltersScrollFrame(modalRoot)
+	local sweepRatios = { 1.0, 0.80, 0.60, 0.40, 0.20, 0.0 }
+	local sweepIdx = 1
+	local lastBoxCount = 0
 
 	local tbWorth = waitUntil(function()
-		scrollFiltersToBottom(sf)
-		local fItems = scanVisibleLabels()
-		return findWorthinessTextBox(fItems, modalRoot)
-	end, 2.0, 0.22)
-
-	local filterItems = scanVisibleLabels()
-	local btnAtLeast = findButtonExactInRoot(modalRoot, { "at least", "ít nhất", "tối thiểu" })
-		or findButtonStrict(filterItems, { "at least", "ít nhất", "tối thiểu" }, { "at least", "ít nhất" }, nil, 16)
-	if btnAtLeast and (not isFilterOptionActive(btnAtLeast)) then
-		ensureVisibleInScroll(sf, btnAtLeast)
-		addLog("Chọn chế độ At least")
-		toggleFilterNoTouch(btnAtLeast, true, function()
-			return isFilterOptionActive(btnAtLeast)
-		end)
-		task.wait(0.16)
-	end
+		if (not modalRoot) or (not modalRoot.Parent) then
+			modalRoot = getFiltersModalRoot()
+		end
+		if modalRoot and ((not sf) or (not sf.Parent)) then
+			sf = findFiltersScrollFrame(modalRoot)
+		end
+		if not modalRoot then
+			return nil
+		end
+		local found, cnt = findWorthinessTextBox(nil, modalRoot)
+		lastBoxCount = cnt or 0
+		if found then
+			return found
+		end
+		if sf then
+			local ratio = sweepRatios[sweepIdx] or 1.0
+			sweepIdx = (sweepIdx % #sweepRatios) + 1
+			scrollFiltersToRatio(sf, ratio, 0.15)
+		end
+		return nil
+	end, 4.5, 0.16)
 
 	if not tbWorth then
-		return false, "Không thấy ô nhập Worthiness trong Filters"
+		dumpWorthinessDebug(modalRoot)
+		return false, "Không thấy ô nhập Worthiness trong Filters (TextBox=" .. tostring(lastBoxCount) .. ")"
+	end
+
+	ensureVisibleInScroll(sf, tbWorth)
+
+	local btnAtLeast = findButtonInRootHierarchy(modalRoot, { "at least", "ít nhất", "tối thiểu" })
+	if btnAtLeast then
+		ensureVisibleInScroll(sf, btnAtLeast)
+		if not isFilterOptionActive(btnAtLeast) then
+			addLog("Chọn chế độ At least")
+			local okAL = toggleFilterNoTouch(btnAtLeast, true, function()
+				return isFilterOptionActive(btnAtLeast)
+			end)
+			if not okAL then
+				addLog("Lưu ý: chưa xác nhận bật At least, tiếp tục điền Worthiness.")
+			end
+			task.wait(0.14)
+		end
 	end
 
 	ensureVisibleInScroll(sf, tbWorth)
 	setStatus("Đang điền " .. valStr .. " vào ô Worthiness...")
-	addLog("Điền " .. valStr .. " vào ô Worthiness")
+	addLog("Điền " .. valStr .. " vào ô Worthiness (" .. tbWorth.Name .. ")")
 	fillTextBoxValue(tbWorth, valStr)
-	task.wait(0.25)
+	task.wait(0.24)
 
 	local okApply, errApply = clickApplyAndWaitClose(modalRoot)
 	if not okApply then
@@ -3972,6 +4136,14 @@ local function runInitialFilterAndPickFirst()
 
 	local okF, errF = applyWorthinessFilter(cfg.minPercent)
 	if not okF then
+		addLog("Quét Worthiness lỗi lần 1 (" .. tostring(errF) .. ") -> chờ 0.55s thử lại...")
+		task.wait(0.55)
+		local retryItems = scanVisibleLabels()
+		if isFiltersModalOpen(retryItems) or isCollectionOpen(retryItems) then
+			okF, errF = applyWorthinessFilter(cfg.minPercent)
+		end
+	end
+	if not okF then
 		return false, errF
 	end
 
@@ -4083,11 +4255,12 @@ ui.btnToggleRun.MouseButton1Click:Connect(function()
 	switchCount = 0
 	ui.btnToggleRun.Text = "DỪNG QUAY"
 	ui.btnToggleRun.BackgroundColor3 = Color3.fromRGB(185, 28, 28)
-	addLog("Bắt đầu chạy v6.1 (Touch Convert) | Min %: " .. cfg.minPercent .. "%")
+	addLog("Bắt đầu chạy v6.2 (Fix Worthiness đa clone + Touch Convert) | Min %: " .. cfg.minPercent .. "%")
 
 	task.spawn(function()
 		local rollStall = 0
 		local convertStall = 0
+		local worthMissCount = 0
 		local emptySwitchStreak = 0
 		local unitActionCount = 0
 		local filterApplied = false
@@ -4138,6 +4311,7 @@ ui.btnToggleRun.MouseButton1Click:Connect(function()
 			unitActionCount = 0
 			rollStall = 0
 			convertStall = 0
+			worthMissCount = 0
 			lastSig = nil
 			lastAct = nil
 			return true
@@ -4243,9 +4417,14 @@ ui.btnToggleRun.MouseButton1Click:Connect(function()
 				local sss = detectSSSByStatLine(items)
 
 				if not pct then
-					setStatus("Không thấy % Worthiness... | Roll: " .. rollCount)
+					worthMissCount = worthMissCount + 1
+					setStatus("Chờ % Worthiness... (" .. worthMissCount .. ") | Roll: " .. rollCount)
+					if worthMissCount == 4 then
+						addLog("Chưa đọc được % Worthiness (màn có thể đang tải hoặc khác ngôn ngữ UI). Bấm ĐỌC THỬ để kiểm tra.")
+					end
 					task.wait(0.8)
 				else
+					worthMissCount = 0
 					local sig = buildSignature(items, pct, sss.hasTarget)
 
 					if sss.hasTarget then
@@ -4286,4 +4465,4 @@ ui.btnToggleRun.MouseButton1Click:Connect(function()
 	end)
 end)
 
-addLog("Đã tải bản chính v6.1 (Touch Convert + Fix thẻ Sacrifice + lọc SACRIFICE chỉ bật 1 stat SSS).")
+addLog("Đã tải bản chính v6.2 (Fix Worthiness đa clone + Touch Convert + Fix thẻ Sacrifice + lọc SACRIFICE chỉ bật 1 stat SSS).")
