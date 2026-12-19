@@ -716,377 +716,13 @@ local function isStatTransferScreen(items)
 end
 
 local function hasKeepNoUnit(items)
-	forsolutePosition.X + btn.AbsoluteSize.X * 0.5 + inset.X
-		local cy = btn.AbsolutePosition.Y + btn.AbsoluteSize.Y * 0.5 + inset.Y
-		pcall(function()
-			VirtualInputManager:SendMouseMoveEvent(cx, cy, game)
-		end)
-		task.wait(0.03)
-		VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, true, game, 1)
-		task.wait(0.05)
-		VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, false, game, 1)
-	end)
-	return ok
-end
-
-local function clickButtonSignal(btn)
-	if not btn or not btn.Parent then return false end
-	local fired = false
-	local seenFn = {}
-
-	if type(getconnections) == "function" then
-		local events = { "Activated", "MouseButton1Click" }
-		for _, evName in ipairs(events) do
-			local okConns, conns = pcall(function()
-				return getconnections(btn[evName])
-			end)
-			if okConns and type(conns) == "table" then
-				for _, conn in ipairs(conns) do
-					if conn.Enabled ~= false then
-						local fn = conn.Function
-						if (not fn) or (not seenFn[fn]) then
-							if fn then seenFn[fn] = true end
-							fireConnAsync(conn)
-							fired = true
-						end
-					end
-				end
-			end
-		end
-	end
-
-	if (not fired) and type(firesignal) == "function" then
-		task.spawn(function()
-			pcall(function() firesignal(btn.Activated) end)
-		end)
-		fired = true
-	end
-
-	return fired
-end
-
-local function clickButton(btn, forceMode)
-	if not btn or not btn.Parent then return false end
-	local mode = forceMode or cfg.clickMode
-	if mode == "TOUCH" then
-		return clickButtonTouch(btn)
-	end
-	local ok = clickButtonSignal(btn)
-	if not ok then
-		return clickButtonTouch(btn)
-	end
-	return true
-end
-
-local function clickButtonConvertAsync(btn)
-	if not btn or not btn.Parent then return false end
-	task.spawn(function()
-		local touched = clickButtonTouch(btn)
-		if not touched then
-			clickButtonSignal(btn)
-		end
-	end)
-	return true
-end
-
-local function waitUntil(conditionFn, timeoutSec, stepSec)
-	local deadline = os.clock() + (timeoutSec or 1.5)
-	local interval = stepSec or 0.15
-	while os.clock() < deadline do
-		local res = conditionFn()
-		if res then return res end
-		task.wait(interval)
-	end
-	return conditionFn()
-end
-
--- ==================== TỰ TELE TỚI VÙNG TRÒN STAT CUBE ====================
-local function getStatPadCFrame()
-	local bestPart = nil
-	local bestDist = math.huge
-	for _, inst in ipairs(workspace:GetDescendants()) do
-		if inst:IsA("BasePart") and (inst.Name == "Ring" or inst.Name == "PadEmitter" or inst.Name == "area") then
-			local d = (inst.Position - STAT_PAD_POS).Magnitude
-			if d <= 8 and d < bestDist then
-				bestDist = d
-				bestPart = inst
-			end
-		end
-	end
-	if bestPart then
-		return CFrame.new(bestPart.Position.X, bestPart.Position.Y + 2.8, bestPart.Position.Z)
-	end
-	return STAT_PAD_TARGET
-end
-
-local function teleportToStatPad()
-	local char = player.Character or player.CharacterAdded:Wait()
-	local root = char:FindFirstChild("HumanoidRootPart") or char:WaitForChild("HumanoidRootPart", 3)
-	if not root then
-		addLog("Tele bỏ qua: không tìm thấy HumanoidRootPart")
-		return false, "Không tìm thấy HumanoidRootPart"
-	end
-
-	local targetCf = getStatPadCFrame()
-	if (root.Position - targetCf.Position).Magnitude <= 4.0 then
-		return true, nil
-	end
-
-	setStatus("Đang tele tới bệ Stat Cube...")
-	addLog("Đang tele tới bệ Stat Cube...")
-
-	for _ = 1, 2 do
-		pcall(function()
-			root.CFrame = targetCf
-			if char.PivotTo then
-				char:PivotTo(targetCf)
-			end
-			root.AssemblyLinearVelocity = Vector3.zero
-			root.AssemblyAngularVelocity = Vector3.zero
-		end)
-		task.wait(0.25)
-		if root.Parent and (root.Position - targetCf.Position).Magnitude <= 7.0 then
-			addLog("Đã tới bệ Stat Cube, chờ UI bật...")
-			task.wait(0.45)
-			return true, nil
-		end
-	end
-
-	task.wait(0.45)
-	return true, nil
-end
-
--- ==================== LOGIC ĐỌC CHỈ SỐ ====================
-local function getWorthinessPercent(items)
-	local anchorY = nil
 	for _, it in ipairs(items) do
-		if textMatchesAny(it.texts, { "giá trị xứng đáng", "xứng đáng", "worthiness" }) then
-			anchorY = it.y
-			break
-		end
-	end
-
-	local candidates = {}
-	for _, it in ipairs(items) do
-		for _, txt in ipairs(it.texts) do
-			if not string.find(txt, "%+%s*%d") then
-				local numStr = string.match(txt, "(%d+%.?%d*)%s*%%")
-				if numStr then
-					local val = tonumber(numStr)
-					if val then
-						table.insert(candidates, { val = val, y = it.y })
-					end
-				end
-			end
-		end
-	end
-
-	if #candidates == 0 then return nil end
-
-	if anchorY then
-		local bestVal, minDy = nil, 99999
-		for _, c in ipairs(candidates) do
-			local dy = math.abs(c.y - anchorY)
-			if dy <= 110 and dy < minDy then
-				minDy = dy
-				bestVal = c.val
-			end
-		end
-		if bestVal then return bestVal end
-	end
-
-	local maxVal = candidates[1].val
-	for _, c in ipairs(candidates) do
-		if c.val > maxVal then maxVal = c.val end
-	end
-	return maxVal
-end
-
-local function hasStatBonusText(items)
-	for _, it in ipairs(items) do
-		for _, txt in ipairs(it.texts) do
-			if string.find(txt, "%+%s*%d+%.?%d*%s*%%") then
-				return true
-			end
-		end
-	end
-	return false
-end
-
-local function isStatTokenConvertPopup(items)
-	for _, it in ipairs(items) do
-		if textMatchesAny(it.texts, { "convert to a stat token", "stat token" }) then
-			return true
-		end
-	end
-	return false
-end
-
-local function hasConfirmPopup(items)
-	if isStatTokenConvertPopup(items) then
-		return false
-	end
-	for _, it in ipairs(items) do
-		if textMatchesAny(it.texts, { "bạn có chắc", "ban co chac", "are you sure" }) then
-			return true
-		end
-	end
-	return false
-end
-
-local function hasExactTokenSSS(txt)
-	local upper = string.upper(txt)
-	for token in string.gmatch(upper, "[A-Z0-9!%+%-]+") do
-		local clean = string.gsub(token, "[!%+%-]+$", "")
-		if clean == "SSS" then
-			return true
-		end
-	end
-	return false
-end
-
-local function detectSSSByStatLine(items)
-	local anchors = {}
-	for _, it in ipairs(items) do
-		if textMatchesAny(it.texts, { "sát thương", "sat thuong", "damage", "dmg" }) then
-			table.insert(anchors, { key = "DMG", name = "Damage", y = it.y })
-		elseif textMatchesAny(it.texts, { "phạm vi", "pham vi", "range", "rng" }) then
-			table.insert(anchors, { key = "RNG", name = "Range", y = it.y })
-		elseif textMatchesAny(it.texts, { "speed" }) then
-			table.insert(anchors, { key = "SPA", name = "SPA", y = it.y })
-		else
-			for _, t in ipairs(it.texts) do
-				for w in string.gmatch(string.lower(t), "[a-z0-9]+") do
-					if w == "spa" then
-						table.insert(anchors, { key = "SPA", name = "SPA", y = it.y })
-						break
-					end
-				end
-			end
-		end
-	end
-
-	local seen = {}
-	local allNames = {}
-	local matchedNames = {}
-
-	for _, it in ipairs(items) do
-		local isSSS = false
-		for _, t in ipairs(it.texts) do
-			if hasExactTokenSSS(t) then
-				isSSS = true
-				break
-			end
-		end
-		if isSSS then
-			local lineKey, lineName = "ANY", "Chưa rõ dòng"
-			local bestAnchor, minDy = nil, 99999
-			for _, a in ipairs(anchors) do
-				local dy = math.abs(it.y - a.y)
-				if dy < minDy then
-					minDy = dy
-					bestAnchor = a
-				end
-			end
-			if bestAnchor and minDy <= 75 then
-				lineKey = bestAnchor.key
-				lineName = bestAnchor.name
-			end
-
-			if not seen[lineKey] then
-				seen[lineKey] = true
-				table.insert(allNames, lineName)
-
-				local isWanted =
-					(lineKey == "DMG" and cfg.targetDmg) or
-					(lineKey == "SPA" and cfg.targetSpa) or
-					(lineKey == "RNG" and cfg.targetRng) or
-					(lineKey == "ANY" and (cfg.targetDmg or cfg.targetSpa or cfg.targetRng))
-
-				if isWanted then
-					table.insert(matchedNames, lineName)
-				end
-			end
-		end
-	end
-
-	return {
-		allNames = allNames,
-		matchedNames = matchedNames,
-		hasAnySSS = #allNames > 0,
-		hasTarget = #matchedNames > 0,
-	}
-end
-
-local function buildSignature(items, pct, hasTarget)
-	local parts = {}
-	for _, it in ipairs(items) do
-		local p = it.primary
-		if string.find(p, "%%") or hasExactTokenSSS(p) or string.match(p, "^[A-DS][%+%-!]?$") then
-			table.insert(parts, p)
-		end
-	end
-	table.sort(parts)
-	return tostring(pct or "NA") .. "#" .. (hasTarget and "1" or "0") .. "#" .. table.concat(parts, "|")
-end
-
--- ==================== NHẬN DIỆN MÀN HÌNH & LỌC WORTHINESS ====================
-local function isFiltersModalOpen(items)
-	local hasApply = findButtonStrict(items, { "apply", "áp dụng" }, nil, nil, 15) ~= nil
-	if not hasApply then return false end
-	for _, it in ipairs(items) do
-		if textMatchesAny(it.texts, { "worthiness", "stat grades", "at least", "clear", "stat %" }) then
-			return true
-		end
-	end
-	return false
-end
-
-local function isCollectionOpen(items)
-	if isFiltersModalOpen(items) then return false end
-	local hasCollectionHeader = false
-	for _, it in ipairs(items) do
-		if textMatchesExact(it.texts, { "collection", "bộ sưu tập", "items" }) then
-			hasCollectionHeader = true
-			break
-		end
-	end
-	if not hasCollectionHeader then return false end
-
-	local hasCollectionControl =
-		(findButtonStrict(items, { "chọn", "select" }, nil, nil, 10) ~= nil)
-		or (findButtonStrict(items, { "hủy", "cancel" }, nil, nil, 10) ~= nil)
-		or (findButtonStrict(items, { "filters" }, { "filters" }, nil, 16) ~= nil)
-	return hasCollectionControl
-end
-
-local function isStatPotentialScreen(items)
-	if isFiltersModalOpen(items) or isCollectionOpen(items) then
-		return false
-	end
-	for _, it in ipairs(items) do
-		if textMatchesAny(it.texts, { "stat potential", "tiềm năng chỉ số" }) then
-			return true
-		end
-	end
-	return (findButtonByKeywords(items, DU_KEYWORDS) ~= nil) or (findRerollButton(items) ~= nil)
-end
-
-local function isStatTransferScreen(items)
-	local hasSacrifice, hasKeep = false, false
-	for _, it in ipairs(items) do
-		if textMatchesAny(it.texts, { "stat transfer" }) then
-			return true
-		end
-		if textMatchesExact(it.texts, { "sacrifice" }) then hasSacrifice = true end
-		if textMatchesExact(it.texts, { "keep" }) then hasKeep = true end
-	end
-	return hasSacrifice and hasKeep
-end
-
-local function hasKeepNoUnit(items)
-	for _, it in ipairs(items) do
-		if textMatchesAny(it.texts, { "click the box to pick it", "no unit yet" }) then
+		if textMatchesAny(it.texts, {
+			"click the box to pick it",
+			"no unit yet",
+			"no unit selected",
+			"pick a unit",
+		}) then
 			return true
 		end
 	end
@@ -1095,46 +731,118 @@ end
 
 local function findKeepPlusButton(items)
 	local cam = workspace.CurrentCamera
-	local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+	local vp = cam and cam.ViewportSize or Vector2.new(1489, 826)
 	local midX = vp.X * 0.50
 
-	local keepAnchor = nil
 	for _, it in ipairs(items) do
-		if it.x >= midX and textMatchesExact(it.texts, { "keep" }) then
-			keepAnchor = it
-			break
-		end
-	end
-
-	-- Tìm nút '+' hoặc TextLabel '+' nằm phía bên phải (khung Keep)
-	for _, it in ipairs(items) do
-		if it.x >= midX and textMatchesExact(it.texts, { "+" }) then
+		if it.x >= midX and it.y >= 120 and it.y <= vp.Y * 0.75 and textMatchesExact(it.texts, { "+" }) then
 			local btn = findEnclosingButton(it.obj, it.x, it.y)
 			if btn then return btn end
 		end
 	end
 
-	if keepAnchor then
-		local bestBtn, bestDist = nil, 260
-		for _, inst in ipairs(playerGui:GetDescendants()) do
-			if inst:IsA("GuiButton") and isGuiVisible(inst) then
-				local pos = inst.AbsolutePosition
-				local sz = inst.AbsoluteSize
-				local cx = pos.X + sz.X * 0.5
-				local cy = pos.Y + sz.Y * 0.5
-				if cx >= midX and sz.X >= 45 and sz.Y >= 45 and sz.X <= 260 and sz.Y <= 220 then
-					local d = math.abs(cy - (keepAnchor.y + 55))
-					if d < bestDist then
-						bestDist = d
-						bestBtn = inst
+	local targetX = vp.X * 0.65
+	local targetY = vp.Y * 0.45
+	local bestBtn, bestScore = nil, math.huge
+
+	for _, inst in ipairs(playerGui:GetDescendants()) do
+		if inst:IsA("GuiButton") and isGuiVisible(inst) then
+			local pos = inst.AbsolutePosition
+			local sz = inst.AbsoluteSize
+			local cx = pos.X + sz.X * 0.5
+			local cy = pos.Y + sz.Y * 0.5
+			if cx >= midX and cx <= vp.X * 0.85 and cy >= vp.Y * 0.25 and cy <= vp.Y * 0.68
+				and sz.X >= 36 and sz.Y >= 36 and sz.X <= 260 and sz.Y <= 220 then
+				local score = math.abs(cx - targetX) + math.abs(cy - targetY)
+				if score < bestScore then
+					bestScore = score
+					bestBtn = inst
+				end
+			end
+		end
+	end
+
+	return bestBtn
+end
+
+-- ==================== MỞ KEEP KHÔNG DÙNG TOUCH ====================
+local function fireGuiNoTouch(obj)
+	if not obj then return false end
+	local fired = false
+
+	if obj:IsA("GuiButton") then
+		if type(firesignal) == "function" then
+			pcall(function() firesignal(obj.Activated) end)
+			pcall(function() firesignal(obj.MouseButton1Click) end)
+			fired = true
+		end
+		if type(getconnections) == "function" then
+			for _, evName in ipairs({ "Activated", "MouseButton1Click", "MouseButton1Down" }) do
+				local ok, conns = pcall(function() return getconnections(obj[evName]) end)
+				if ok and type(conns) == "table" then
+					for _, conn in ipairs(conns) do
+						if conn.Enabled ~= false then
+							task.spawn(function()
+								local okFire = pcall(function() conn:Fire() end)
+								if not okFire and type(conn.Function) == "function" then
+									pcall(conn.Function)
+								end
+							end)
+							fired = true
+						end
 					end
 				end
 			end
 		end
-		if bestBtn then return bestBtn end
 	end
 
-	return nil
+	if (not fired) and type(getconnections) == "function" then
+		local ok, conns = pcall(function() return getconnections(obj.InputBegan) end)
+		if ok and type(conns) == "table" and #conns > 0 then
+			for _, conn in ipairs(conns) do
+				if conn.Enabled ~= false then
+					task.spawn(function()
+						pcall(function()
+							conn:Fire({
+								UserInputType = Enum.UserInputType.MouseButton1,
+								UserInputState = Enum.UserInputState.Begin,
+							})
+						end)
+					end)
+					fired = true
+				end
+			end
+		end
+	end
+
+	return fired
+end
+
+local function triggerKeepOpenNoTouch(items)
+	local btn = findKeepPlusButton(items)
+	if btn and fireGuiNoTouch(btn) then
+		addLog("Mở Keep bằng Signal/Connections (không Touch)")
+		return true
+	end
+
+	local cam = workspace.CurrentCamera
+	local vp = cam and cam.ViewportSize or Vector2.new(1489, 826)
+	local okObjs, objs = pcall(function()
+		return playerGui:GetGuiObjectsAtPosition(vp.X * 0.63, vp.Y * 0.45)
+	end)
+	if okObjs and type(objs) == "table" then
+		for _, g in ipairs(objs) do
+			if not isOwnBotGui(g) then
+				local target = g:IsA("GuiButton") and g or g:FindFirstAncestorOfClass("GuiButton")
+				if fireGuiNoTouch(target or g) then
+					addLog("Mở Keep qua GetGuiObjectsAtPosition -> Signal (" .. g.Name .. ")")
+					return true
+				end
+			end
+		end
+	end
+
+	return false
 end
 
 local function hasConfirmFusionPopup(items)
@@ -1629,14 +1337,11 @@ local function stepTransferOnce()
 
 	if isStatTransferScreen(items) then
 		if hasKeepNoUnit(items) then
-			local plusBtn = findKeepPlusButton(items)
-			if plusBtn then
-				addLog("Keep chưa có unit -> bấm dấu '+' mở kho unit")
-				clickButtonTouch(plusBtn)
+			if triggerKeepOpenNoTouch(items) then
 				task.wait(0.55)
-				return true, "opened_keep_pool"
+				return true, "opened_keep_pool_no_touch"
 			end
-			return false, "Không tìm thấy nút '+' của Keep"
+			return false, "Không mở được Keep bằng Signal/Connections (không Touch)"
 		end
 
 		local sssRows = findSacrificeStatButtons(items)
@@ -2062,7 +1767,7 @@ local function makeDraggable(handle, target, onTap)
 		end
 	end)
 	UserInputService.InputEnded:Connect(function(input)
-		if dragging and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
+		if dragging and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType.Touch) then
 			dragging = false
 			if (not moved) and onTap then onTap() end
 		end
