@@ -1,7 +1,7 @@
 -- AUTO STAT REROLL & TRANSFER - ANIME CRUSADERS X (Luau)
--- Fix lỗi nhận nhầm Collection còn mở sau khi bấm Slot #1 (lọc UI ngoài màn hình / trong suốt)
--- Fix đơ Convert: bấm Convert & Confirm qua TOUCH trong task.spawn + chờ popup Confirm động
--- Thêm luồng CHUYỂN STAT: Items/Tokens -> Filter SSS -> Select -> Stat Transfer -> chọn dòng -> Transfer -> Fuse
+-- Tích hợp:
+-- 1. Tab CHẠY: Tự lọc Worthiness, chọn Slot #1, quay SSS, Convert + Confirm không bị đơ
+-- 2. Tab CHUYỂN: Lọc Pha (Tradeable + đảo 3 ô SSS: Pha 1/2/3) + Auto Transfer (Tokens -> Filter SSS -> Select -> Transfer -> Fuse)
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -35,12 +35,13 @@ local cfg = {
 	autoFilter = true,       -- Chạy lọc Worthiness đầu tiên khi bắt đầu
 	autoTeleport = false,    -- Mặc định tắt tele để tránh kẹt đầu luồng; bật lại nếu cần
 	clickMode = "SIGNAL",    -- "SIGNAL" hoặc "TOUCH" (riêng thẻ Slot #1, Convert & Confirm luôn dùng TOUCH)
-	targetDmg = true,        -- Săn / chuyển SSS ở dòng Damage
-	targetSpa = true,        -- Săn / chuyển SSS ở dòng SPA
-	targetRng = true,        -- Săn / chuyển SSS ở dòng Range
+	targetDmg = true,        -- Săn SSS ở dòng Damage
+	targetSpa = true,        -- Săn SSS ở dòng SPA
+	targetRng = true,        -- Săn SSS ở dòng Range
 	transferDmg = true,      -- Auto Transfer: chuyển dòng Damage nếu đạt SSS
 	transferSpa = true,      -- Auto Transfer: chuyển dòng SPA nếu đạt SSS
 	transferRng = true,      -- Auto Transfer: chuyển dòng Range nếu đạt SSS
+	requireTradeable = true, -- Lọc pha: ưu tiên unit tradeable (bật nút Tradeable nếu có / bỏ qua Locked & Equipped)
 	transferMaxCycles = 20,  -- Số lượt chuyển tối đa mỗi lần bấm AUTO CHUYỂN
 	transferStepDelay = 0.45,-- Nghỉ giữa các bước chuyển stat
 }
@@ -65,6 +66,7 @@ local isCollapsed = false
 local rollCount = 0
 local switchCount = 0
 local transferCount = 0
+local currentFilterPhase = 1
 local logEntries = {}
 local MAX_LOGS = 60
 
@@ -94,6 +96,10 @@ local function stripRichText(s)
 	local cleaned = string.gsub(s, "<[^>]+>", "")
 	cleaned = string.gsub(cleaned, "%s+", " ")
 	return string.match(cleaned, "^%s*(.-)%s*$") or ""
+end
+
+local function cleanLower(s)
+	return string.lower(stripRichText(s))
 end
 
 local function getObjTexts(obj)
@@ -292,6 +298,22 @@ local function isButtonGreenActive(btn)
 	local ok, c = pcall(function() return btn.BackgroundColor3 end)
 	if ok and typeof(c) == "Color3" then
 		if c.G > 0.45 and c.G > c.R + 0.12 and c.G > c.B + 0.12 then
+			return true
+		end
+	end
+	return false
+end
+
+local function isGradeSelected(btn)
+	if not btn then return false end
+	local okS, stroke = pcall(function() return btn:FindFirstChildOfClass("UIStroke") end)
+	if okS and stroke and stroke.Enabled then
+		local c = stroke.Color
+		if (c.R + c.G + c.B) > 1.6 then return true end
+	end
+	local okC, bg = pcall(function() return btn.BackgroundColor3 end)
+	if okC and typeof(bg) == "Color3" and btn.BackgroundTransparency < 0.65 then
+		if bg.R > 0.55 or bg.G > 0.55 then
 			return true
 		end
 	end
@@ -737,7 +759,7 @@ local function scrollFiltersToBottom()
 			local hasWorthiness = false
 			for _, d in ipairs(sf:GetDescendants()) do
 				if d:IsA("TextLabel") or d:IsA("TextButton") then
-					local low = string.lower(stripRichText(d.Text))
+					local low = cleanLower(d.Text)
 					if string.find(low, "worthiness", 1, true)
 						or string.find(low, "stat grades", 1, true)
 						or string.find(low, "xứng đáng", 1, true) then
@@ -770,7 +792,7 @@ local function findWorthinessTextBox(items)
 	local bestNear, minDy = nil, 99999
 	for _, inst in ipairs(playerGui:GetDescendants()) do
 		if inst:IsA("TextBox") and isGuiVisible(inst) then
-			local ph = string.lower(stripRichText(inst.PlaceholderText or ""))
+			local ph = cleanLower(inst.PlaceholderText or "")
 			local isSearch = string.find(ph, "search", 1, true) or string.find(ph, "tìm kiếm", 1, true)
 			if not isSearch then
 				if string.find(ph, "150", 1, true)
@@ -822,7 +844,7 @@ local function findUnitSlots()
 			local isFilterList = false
 			for _, d in ipairs(sf:GetDescendants()) do
 				if d:IsA("TextLabel") then
-					local low = string.lower(stripRichText(d.Text))
+					local low = cleanLower(d.Text)
 					if string.find(low, "stat grades", 1, true) or string.find(low, "at least or exactly", 1, true) then
 						isFilterList = true
 						break
@@ -858,7 +880,7 @@ local function findUnitSlots()
 					if not hasCardHint then
 						for _, child in ipairs(containerObj:GetDescendants()) do
 							if child:IsA("TextLabel") then
-								local low = string.lower(stripRichText(child.Text))
+								local low = cleanLower(child.Text)
 								if string.find(low, "lvl", 1, true) or string.find(low, "lv", 1, true) then
 									hasCardHint = true
 									break
@@ -923,13 +945,143 @@ local function findUnitSlots()
 	return slots, ownerScroll
 end
 
+-- ==================== LỌC PHA: TRADEABLE + ĐẢO 3 Ô SSS ====================
+local function getFiltersRoot()
+	for _, g in ipairs(playerGui:GetDescendants()) do
+		if (g:IsA("TextLabel") or g:IsA("TextButton")) and isGuiVisible(g) then
+			if cleanLower(g.Text) == "filters" or cleanLower(g.Text) == "filter settings" then
+				local p = g.Parent
+				for _ = 1, 6 do
+					if not p then break end
+					if p:IsA("GuiObject") and p.AbsoluteSize.X >= 350 and p.AbsoluteSize.Y >= 220 then
+						return p
+					end
+					p = p.Parent
+				end
+			end
+		end
+	end
+	return nil
+end
+
+local function findSssGradeButtonsInRoot(root)
+	local rowY = {}
+	local labels = {}
+
+	for _, d in ipairs(root:GetDescendants()) do
+		if (d:IsA("TextLabel") or d:IsA("TextButton")) and isGuiVisible(d) then
+			local t = cleanLower(d.Text)
+			local cy = d.AbsolutePosition.Y + d.AbsoluteSize.Y * 0.5
+			if t == "damage" then rowY.Damage = cy end
+			if t == "speed" or t == "spa" then rowY.Speed = cy end
+			if t == "range" then rowY.Range = cy end
+			if t == "sss" then
+				table.insert(labels, { obj = d, y = cy })
+			end
+		end
+	end
+
+	local found = {}
+	for _, item in ipairs(labels) do
+		local bestRow, bestDist = nil, 45
+		for rowName, y in pairs(rowY) do
+			local dist = math.abs(item.y - y)
+			if dist < bestDist then
+				bestDist = dist
+				bestRow = rowName
+			end
+		end
+		if bestRow then
+			local btn = item.obj:IsA("GuiButton") and item.obj or item.obj:FindFirstAncestorOfClass("GuiButton")
+			found[bestRow] = btn or item.obj
+		end
+	end
+	return found
+end
+
+local function findButtonExactInRoot(root, targetText)
+	for _, d in ipairs(root:GetDescendants()) do
+		if d:IsA("GuiButton") and isGuiVisible(d) then
+			if cleanLower(d.Text) == targetText then
+				return d
+			end
+			for _, child in ipairs(d:GetDescendants()) do
+				if child:IsA("TextLabel") and cleanLower(child.Text) == targetText then
+					return d
+				end
+			end
+		end
+	end
+	return nil
+end
+
+local function applyFilterPhase(phaseNum)
+	local root = getFiltersRoot()
+	if not root then
+		addLog("Pha " .. phaseNum .. ": Không thấy bảng Filters đang mở.")
+		setStatus("Mở bảng Filters trước khi bấm Pha " .. phaseNum)
+		return false
+	end
+
+	-- Pha 1: Tắt cả 3 SSS | Pha 2: Bật Range SSS | Pha 3: Bật Speed SSS
+	local desired = { Damage = false, Speed = false, Range = false }
+	if phaseNum == 2 then
+		desired.Range = true
+	elseif phaseNum == 3 then
+		desired.Speed = true
+	end
+
+	if cfg.requireTradeable then
+		local tradeBtn = findButtonExactInRoot(root, "tradeable")
+		if tradeBtn then
+			if not isGradeSelected(tradeBtn) then
+				clickButtonTouch(tradeBtn)
+				task.wait(0.15)
+				addLog("Đã bật nút Tradeable trong Filters.")
+			end
+		else
+			addLog("Filters chưa có nút Tradeable -> ưu tiên loại trừ Locked/Equipped.")
+		end
+	end
+
+	local sssBtns = findSssGradeButtonsInRoot(root)
+	for _, rowName in ipairs({ "Damage", "Speed", "Range" }) do
+		local wantOn = desired[rowName]
+		local btn = sssBtns[rowName]
+		if btn then
+			local curOn = isGradeSelected(btn)
+			if curOn ~= wantOn then
+				clickButtonTouch(btn)
+				task.wait(0.18)
+				addLog(string.format("Pha %d | %s SSS -> %s", phaseNum, rowName, wantOn and "BẬT" or "TẮT"))
+			end
+		else
+			addLog("Không thấy ô SSS dòng " .. rowName)
+		end
+	end
+
+	currentFilterPhase = phaseNum
+
+	local applyBtn = findButtonExactInRoot(root, "apply")
+	if applyBtn then
+		task.wait(0.15)
+		clickButtonTouch(applyBtn)
+		addLog("Đã bấm Apply cho Pha " .. phaseNum)
+		setStatus("Đã lọc Pha " .. phaseNum .. " (Tradeable + SSS)")
+		return true
+	end
+
+	addLog("Không thấy nút Apply trong Filters.")
+	return false
+end
+
 -- ==================== LOGIC AUTO STAT TRANSFER ====================
 local function findGradeSSSButtonsInFilter(items)
 	local rowAnchors = {}
 	for _, it in ipairs(items) do
 		if textMatchesExact(it.texts, { "damage" }) then
 			table.insert(rowAnchors, { key = "DMG", y = it.y })
-		elseif textMatchesExact(it.texts, { "spa" }) then
+		elseif textMatchesExact(it.texts, { "spa", "speed" }) then
 			table.insert(rowAnchors, { key = "SPA", y = it.y })
 		elseif textMatchesExact(it.texts, { "range" }) then
 			table.insert(rowAnchors, { key = "RNG", y = it.y })
@@ -1032,7 +1184,6 @@ end
 local function stepTransferOnce()
 	local items = scanVisibleLabels()
 
-	-- 1. Nếu đang có popup Confirm Stat Fusion -> bấm Fuse
 	if hasConfirmFusionPopup(items) then
 		local btnFuse = findButtonStrict(items, { "fuse" }, { "fuse" }, nil, 15)
 		if btnFuse then
@@ -1043,7 +1194,6 @@ local function stepTransferOnce()
 		end
 	end
 
-	-- 2. Nếu đang ở màn hình Stat Transfer -> chọn dòng SSS bên Sacrifice rồi bấm Transfer
 	if isStatTransferScreen(items) then
 		local sssRows = findSacrificeStatButtons(items)
 		if #sssRows == 0 then
@@ -1067,7 +1217,7 @@ local function stepTransferOnce()
 
 		local gotPopup = waitUntil(function()
 			return hasConfirmFusionPopup(scanVisibleLabels())
-		end, 1.5, 0.15)
+		end, 1.8, 0.15)
 
 		if gotPopup then
 			local popItems = scanVisibleLabels()
@@ -1081,7 +1231,6 @@ local function stepTransferOnce()
 		return true, "transferred"
 	end
 
-	-- 3. Nếu đang ở Filter Settings (Tokens) -> chọn SSS theo DMG/SPA/RNG -> Apply
 	if isFiltersModalOpen(items) then
 		local gradeBtns = findGradeSSSButtonsInFilter(items)
 		if #gradeBtns == 0 then
@@ -1102,7 +1251,6 @@ local function stepTransferOnce()
 		return true, "filtered"
 	end
 
-	-- 4. Nếu đang ở danh sách Items / Tokens -> bấm Select nếu đã chọn token, hoặc mở Filters
 	if isCollectionOpen(items) then
 		local btnSelect = findButtonStrict(items, { "select" }, nil, nil, 12)
 		local hasFilterActive = false
@@ -1179,7 +1327,7 @@ fabBtn.Visible = false
 
 -- Khung chính
 local mainFrame = Instance.new("Frame")
-mainFrame.Size = UDim2.new(0, 312, 0, 326)
+mainFrame.Size = UDim2.new(0, 316, 0, 336)
 mainFrame.Position = UDim2.new(0, 12, 0, 16)
 mainFrame.BackgroundColor3 = Color3.fromRGB(17, 24, 39)
 mainFrame.BackgroundTransparency = 0.06
@@ -1278,23 +1426,41 @@ local btnDmg = makeBtn(pageRun, "DMG: BẬT", Color3.fromRGB(4, 120, 87), UDim2.
 local btnSpa = makeBtn(pageRun, "SPA: BẬT", Color3.fromRGB(4, 120, 87), UDim2.new(0.32, 0, 0, 26), UDim2.new(0.34, 0, 0, 172))
 local btnRng = makeBtn(pageRun, "RNG: BẬT", Color3.fromRGB(4, 120, 87), UDim2.new(0.32, 0, 0, 26), UDim2.new(0.68, 0, 0, 172))
 
--- === TAB 2: CHUYỂN STAT ===
+-- === TAB 2: CHUYỂN STAT (CÓ LỌC PHA) ===
 local pageTrf = Instance.new("Frame")
 pageTrf.Size = UDim2.new(1, 0, 1, 0)
 pageTrf.BackgroundTransparency = 1
 pageTrf.Visible = false
 pageTrf.Parent = contentFrame
 
-local btnToggleTransfer = makeBtn(pageTrf, "BẮT ĐẦU CHUYỂN STAT", Color3.fromRGB(217, 119, 6), UDim2.new(1, 0, 0, 34), UDim2.new(0, 0, 0, 0))
+local btnToggleTransfer = makeBtn(pageTrf, "BẮT ĐẦU CHUYỂN STAT", Color3.fromRGB(217, 119, 6), UDim2.new(1, 0, 0, 32), UDim2.new(0, 0, 0, 0))
 btnToggleTransfer.TextSize = 12
 
-local btnStepTransfer = makeBtn(pageTrf, "CHẠY 1 BƯỚC", Color3.fromRGB(37, 99, 235), UDim2.new(0.48, 0, 0, 28), UDim2.new(0, 0, 0, 40))
-local btnTelePadManual = makeBtn(pageTrf, "TELE BỆ STAT", Color3.fromRGB(71, 85, 105), UDim2.new(0.48, 0, 0, 28), UDim2.new(0.52, 0, 0, 40))
+local btnStepTransfer = makeBtn(pageTrf, "CHẠY 1 BƯỚC", Color3.fromRGB(37, 99, 235), UDim2.new(0.48, 0, 0, 26), UDim2.new(0, 0, 0, 36))
+local btnTradeToggle = makeBtn(pageTrf, "Tradeable: BẬT", Color3.fromRGB(15, 118, 110), UDim2.new(0.48, 0, 0, 26), UDim2.new(0.52, 0, 0, 36))
+
+local lblPhases = Instance.new("TextLabel")
+lblPhases.Text = "Lọc Pha Filters (đảo 3 ô SSS):"
+lblPhases.Size = UDim2.new(1, 0, 0, 18)
+lblPhases.Position = UDim2.new(0, 0, 0, 66)
+lblPhases.BackgroundTransparency = 1
+lblPhases.TextColor3 = Color3.fromRGB(147, 197, 253)
+lblPhases.Font = Enum.Font.GothamBold
+lblPhases.TextSize = 11
+lblPhases.TextXAlignment = Enum.TextXAlignment.Left
+lblPhases.Parent = pageTrf
+
+local btnPhase1 = makeBtn(pageTrf, "PHA 1: TẮT 3", Color3.fromRGB(71, 85, 105), UDim2.new(0.32, 0, 0, 26), UDim2.new(0, 0, 0, 86))
+local btnPhase2 = makeBtn(pageTrf, "PHA 2: RNG", Color3.fromRGB(71, 85, 105), UDim2.new(0.32, 0, 0, 26), UDim2.new(0.34, 0, 0, 86))
+local btnPhase3 = makeBtn(pageTrf, "PHA 3: SPD", Color3.fromRGB(71, 85, 105), UDim2.new(0.32, 0, 0, 26), UDim2.new(0.68, 0, 0, 86))
+btnPhase1.TextSize = 10
+btnPhase2.TextSize = 10
+btnPhase3.TextSize = 10
 
 local lblTrfRows = Instance.new("TextLabel")
 lblTrfRows.Text = "Dòng SSS cần chuyển (Sacrifice -> Keep):"
-lblTrfRows.Size = UDim2.new(1, 0, 0, 20)
-lblTrfRows.Position = UDim2.new(0, 0, 0, 76)
+lblTrfRows.Size = UDim2.new(1, 0, 0, 18)
+lblTrfRows.Position = UDim2.new(0, 0, 0, 118)
 lblTrfRows.BackgroundTransparency = 1
 lblTrfRows.TextColor3 = Color3.fromRGB(253, 224, 71)
 lblTrfRows.Font = Enum.Font.GothamBold
@@ -1302,21 +1468,12 @@ lblTrfRows.TextSize = 11
 lblTrfRows.TextXAlignment = Enum.TextXAlignment.Left
 lblTrfRows.Parent = pageTrf
 
-local btnTrfDmg = makeBtn(pageTrf, "DMG: BẬT", Color3.fromRGB(4, 120, 87), UDim2.new(0.32, 0, 0, 28), UDim2.new(0, 0, 0, 100))
-local btnTrfSpa = makeBtn(pageTrf, "SPA: BẬT", Color3.fromRGB(4, 120, 87), UDim2.new(0.32, 0, 0, 28), UDim2.new(0.34, 0, 0, 100))
-local btnTrfRng = makeBtn(pageTrf, "RNG: BẬT", Color3.fromRGB(4, 120, 87), UDim2.new(0.32, 0, 0, 28), UDim2.new(0.68, 0, 0, 100))
+local btnTrfDmg = makeBtn(pageTrf, "DMG: BẬT", Color3.fromRGB(4, 120, 87), UDim2.new(0.32, 0, 0, 26), UDim2.new(0, 0, 0, 138))
+local btnTrfSpa = makeBtn(pageTrf, "SPA: BẬT", Color3.fromRGB(4, 120, 87), UDim2.new(0.32, 0, 0, 26), UDim2.new(0.34, 0, 0, 138))
+local btnTrfRng = makeBtn(pageTrf, "RNG: BẬT", Color3.fromRGB(4, 120, 87), UDim2.new(0.32, 0, 0, 26), UDim2.new(0.68, 0, 0, 138))
 
-local lblTrfNote = Instance.new("TextLabel")
-lblTrfNote.Text = "Hỗ trợ: Tokens Filter SSS -> Select -> Stat Transfer -> chọn dòng SSS -> Transfer -> Fuse."
-lblTrfNote.Size = UDim2.new(1, 0, 0, 52)
-lblTrfNote.Position = UDim2.new(0, 0, 0, 138)
-lblTrfNote.BackgroundColor3 = Color3.fromRGB(30, 41, 59)
-lblTrfNote.TextColor3 = Color3.fromRGB(203, 213, 225)
-lblTrfNote.Font = Enum.Font.Gotham
-lblTrfNote.TextSize = 10
-lblTrfNote.TextWrapped = true
-lblTrfNote.Parent = pageTrf
-addCorner(lblTrfNote, 6)
+local btnTelePadManual = makeBtn(pageTrf, "TELE BỆ STAT", Color3.fromRGB(51, 65, 85), UDim2.new(1, 0, 0, 24), UDim2.new(0, 0, 0, 170))
+btnTelePadManual.TextSize = 11
 
 -- === TAB 3: CÀI ĐẶT ===
 local pageCfg = Instance.new("ScrollingFrame")
@@ -1416,7 +1573,7 @@ logScroll.Parent = pageLog
 addCorner(logScroll, 6)
 
 logLbl = Instance.new("TextLabel")
-logLbl.Text = "Sẵn sàng. Tab CHẠY để quay/lọc; Tab CHUYỂN để tự chuyển Stat SSS."
+logLbl.Text = "Sẵn sàng. Tab CHẠY để quay/lọc; Tab CHUYỂN để lọc Pha & chuyển Stat."
 logLbl.Size = UDim2.new(1, -10, 0, 0)
 logLbl.Position = UDim2.new(0, 5, 0, 5)
 logLbl.AutomaticSize = Enum.AutomaticSize.Y
@@ -1528,6 +1685,13 @@ btnAutoFilter.MouseButton1Click:Connect(function()
 	addLog("Lọc đầu tiên: " .. (cfg.autoFilter and "BẬT" or "TẮT"))
 end)
 
+btnTradeToggle.MouseButton1Click:Connect(function()
+	cfg.requireTradeable = not cfg.requireTradeable
+	btnTradeToggle.Text = "Tradeable: " .. (cfg.requireTradeable and "BẬT" or "TẮT")
+	btnTradeToggle.BackgroundColor3 = cfg.requireTradeable and Color3.fromRGB(15, 118, 110) or Color3.fromRGB(71, 85, 105)
+	addLog("Lọc Tradeable: " .. (cfg.requireTradeable and "BẬT" or "TẮT"))
+end)
+
 local function refreshTargetBtns()
 	btnDmg.Text = "DMG: " .. (cfg.targetDmg and "BẬT" or "TẮT")
 	btnDmg.BackgroundColor3 = cfg.targetDmg and Color3.fromRGB(4, 120, 87) or Color3.fromRGB(71, 85, 105)
@@ -1551,6 +1715,10 @@ btnRng.MouseButton1Click:Connect(function() cfg.targetRng = not cfg.targetRng; r
 btnTrfDmg.MouseButton1Click:Connect(function() cfg.transferDmg = not cfg.transferDmg; refreshTargetBtns() end)
 btnTrfSpa.MouseButton1Click:Connect(function() cfg.transferSpa = not cfg.transferSpa; refreshTargetBtns() end)
 btnTrfRng.MouseButton1Click:Connect(function() cfg.transferRng = not cfg.transferRng; refreshTargetBtns() end)
+
+btnPhase1.MouseButton1Click:Connect(function() task.spawn(function() applyFilterPhase(1) end) end)
+btnPhase2.MouseButton1Click:Connect(function() task.spawn(function() applyFilterPhase(2) end) end)
+btnPhase3.MouseButton1Click:Connect(function() task.spawn(function() applyFilterPhase(3) end) end)
 
 btnTelePadManual.MouseButton1Click:Connect(function()
 	task.spawn(function()
