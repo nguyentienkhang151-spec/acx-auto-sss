@@ -1,7 +1,7 @@
 -- AUTO STAT REROLL & TRANSFER - ANIME CRUSADERS X (Luau)
 -- Tích hợp:
 -- 1. Tab CHẠY: Tự lọc Worthiness, chọn Slot #1, quay SSS, Convert + Confirm không bị đơ
--- 2. Tab CHUYỂN: Mở Keep không cần Touch (Signal/Connections/GetGuiObjectsAtPosition) -> Lọc Pha (Tradeable + đảo 3 ô SSS) -> Auto Transfer
+-- 2. Tab CHUYỂN: Mở Keep an toàn không Touch (lọc nút đóng, chỉ fire connection hợp lệ) -> Lọc Pha -> Auto Transfer
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -46,25 +46,25 @@ safeDestroyExisting(playerGui, UI_NAME)
 
 -- ==================== CẤU HÌNH ====================
 local cfg = {
-	minPercent = 100,        -- Mốc Worthiness điền vào Filters và điều kiện quay (>= mốc này)
-	rollDelay = 0.70,        -- Nghỉ giữa mỗi lượt quay (giây)
-	confirmDelay = 0.65,     -- Thời gian chờ tối thiểu sau khi bấm Chuyển đổi trước khi bấm Xác nhận (giây)
-	switchDelay = 0.75,      -- Chờ giữa các bước đổi unit (giây)
-	filterDelay = 0.65,      -- Chờ giữa các bước mở Filters -> điền 100 -> Apply (giây)
-	maxStall = 3,            -- Số lần màn hình không đổi liên tiếp trước khi đổi unit
-	autoSwitch = true,       -- Tự đổi sang Slot #1 khi không quay / chuyển đổi được nữa
-	autoFilter = true,       -- Chạy lọc Worthiness đầu tiên khi bắt đầu
-	autoTeleport = false,    -- Mặc định tắt tele để tránh kẹt đầu luồng; bật lại nếu cần
-	clickMode = "SIGNAL",    -- "SIGNAL" hoặc "TOUCH" (riêng thẻ Slot #1, Convert & Confirm luôn dùng TOUCH)
-	targetDmg = true,        -- Săn SSS ở dòng Damage
-	targetSpa = true,        -- Săn SSS ở dòng SPA
-	targetRng = true,        -- Săn SSS ở dòng Range
-	transferDmg = true,      -- Auto Transfer: chuyển dòng Damage nếu đạt SSS
-	transferSpa = true,      -- Auto Transfer: chuyển dòng SPA nếu đạt SSS
-	transferRng = true,      -- Auto Transfer: chuyển dòng Range nếu đạt SSS
-	requireTradeable = true, -- Lọc pha: ưu tiên unit tradeable (bật nút Tradeable nếu có / bỏ qua Locked & Equipped)
-	transferMaxCycles = 20,  -- Số lượt chuyển tối đa mỗi lần bấm AUTO CHUYỂN
-	transferStepDelay = 0.45,-- Nghỉ giữa các bước chuyển stat
+	minPercent = 100,
+	rollDelay = 0.70,
+	confirmDelay = 0.65,
+	switchDelay = 0.75,
+	filterDelay = 0.65,
+	maxStall = 3,
+	autoSwitch = true,
+	autoFilter = true,
+	autoTeleport = false,
+	clickMode = "SIGNAL",
+	targetDmg = true,
+	targetSpa = true,
+	targetRng = true,
+	transferDmg = true,
+	transferSpa = true,
+	transferRng = true,
+	requireTradeable = true,
+	transferMaxCycles = 20,
+	transferStepDelay = 0.45,
 }
 
 local STAT_PAD_POS = Vector3.new(1878.8, 463.7, -198.2)
@@ -768,6 +768,10 @@ local function findKeepPlusButton(items)
 
 	for _, inst in ipairs(playerGui:GetDescendants()) do
 		if inst:IsA("GuiButton") and isGuiVisible(inst) then
+			local nameLow = string.lower(inst.Name)
+			if string.find(nameLow, "close", 1, true) or string.find(nameLow, "exit", 1, true) then
+				continue
+			end
 			local pos = inst.AbsolutePosition
 			local sz = inst.AbsoluteSize
 			local cx = pos.X + sz.X * 0.5
@@ -786,83 +790,45 @@ local function findKeepPlusButton(items)
 	return bestBtn
 end
 
--- ==================== MỞ KEEP KHÔNG DÙNG TOUCH ====================
-local function fireGuiNoTouch(obj)
-	if not obj then return false end
-	local fired = false
+-- ==================== MỞ KEEP AN TOÀN KHÔNG TOUCH ====================
+local function triggerKeepOpenNoTouch(items)
+	local btn = findKeepPlusButton(items)
+	if not btn then
+		addLog("Chặn mở Keep: không tìm thấy nút '+' hợp lệ trong khung Keep.")
+		return false
+	end
 
-	if obj:IsA("GuiButton") then
-		if type(firesignal) == "function" then
-			pcall(function() firesignal(obj.Activated) end)
-			pcall(function() firesignal(obj.MouseButton1Click) end)
-			fired = true
-		end
-		if type(getconnections) == "function" then
-			for _, evName in ipairs({ "Activated", "MouseButton1Click", "MouseButton1Down" }) do
-				local ok, conns = pcall(function() return getconnections(obj[evName]) end)
-				if ok and type(conns) == "table" then
-					for _, conn in ipairs(conns) do
-						if conn.Enabled ~= false then
-							task.spawn(function()
-								local okFire = pcall(function() conn:Fire() end)
-								if not okFire and type(conn.Function) == "function" then
-									pcall(conn.Function)
-								end
-							end)
-							fired = true
-						end
+	local nameLow = string.lower(btn.Name)
+	if string.find(nameLow, "close", 1, true) or string.find(nameLow, "exit", 1, true) then
+		addLog("Chặn mở Keep: bỏ qua nút nghi là nút đóng (" .. btn.Name .. ")")
+		return false
+	end
+
+	if btn:IsA("GuiButton") and type(getconnections) == "function" then
+		local fired = false
+		for _, evName in ipairs({ "Activated", "MouseButton1Click" }) do
+			local ok, conns = pcall(function() return getconnections(btn[evName]) end)
+			if ok and type(conns) == "table" then
+				for _, conn in ipairs(conns) do
+					if conn.Enabled ~= false then
+						task.spawn(function()
+							local okFire = pcall(function() conn:Fire() end)
+							if not okFire and type(conn.Function) == "function" then
+								pcall(conn.Function)
+							end
+						end)
+						fired = true
 					end
 				end
 			end
 		end
-	end
-
-	if (not fired) and type(getconnections) == "function" then
-		local ok, conns = pcall(function() return getconnections(obj.InputBegan) end)
-		if ok and type(conns) == "table" and #conns > 0 then
-			for _, conn in ipairs(conns) do
-				if conn.Enabled ~= false then
-					task.spawn(function()
-						pcall(function()
-							conn:Fire({
-								UserInputType = Enum.UserInputType.MouseButton1,
-								UserInputState = Enum.UserInputState.Begin,
-							})
-						end)
-					end)
-					fired = true
-				end
-			end
+		if fired then
+			addLog("Đã thử mở Keep qua connection của " .. btn.Name)
+			return true
 		end
 	end
 
-	return fired
-end
-
-local function triggerKeepOpenNoTouch(items)
-	local btn = findKeepPlusButton(items)
-	if btn and fireGuiNoTouch(btn) then
-		addLog("Mở Keep bằng Signal/Connections (không Touch)")
-		return true
-	end
-
-	local cam = workspace.CurrentCamera
-	local vp = cam and cam.ViewportSize or Vector2.new(1489, 826)
-	local okObjs, objs = pcall(function()
-		return playerGui:GetGuiObjectsAtPosition(vp.X * 0.63, vp.Y * 0.45)
-	end)
-	if okObjs and type(objs) == "table" then
-		for _, g in ipairs(objs) do
-			if not isOwnBotGui(g) then
-				local target = g:IsA("GuiButton") and g or g:FindFirstAncestorOfClass("GuiButton")
-				if fireGuiNoTouch(target or g) then
-					addLog("Mở Keep qua GetGuiObjectsAtPosition -> Signal (" .. g.Name .. ")")
-					return true
-				end
-			end
-		end
-	end
-
+	addLog("Nút Keep không có connection hợp lệ -> dừng để tránh đóng popup.")
 	return false
 end
 
@@ -1362,7 +1328,7 @@ local function stepTransferOnce()
 				task.wait(0.55)
 				return true, "opened_keep_pool_no_touch"
 			end
-			return false, "Không mở được Keep bằng Signal/Connections (không Touch)"
+			return false, "Không mở được Keep an toàn (dừng để tránh đóng popup)"
 		end
 
 		local sssRows = findSacrificeStatButtons(items)
@@ -1504,12 +1470,10 @@ local function makeBtn(parent, text, bgColor, size, pos)
 	return b
 end
 
--- Nút BOT thu gọn
 local fabBtn = makeBtn(screenGui, "BOT", Color3.fromRGB(109, 40, 217), UDim2.new(0, 48, 0, 48), UDim2.new(0, 12, 0, 80))
 addCorner(fabBtn, 24)
 fabBtn.Visible = false
 
--- Khung chính
 local mainFrame = Instance.new("Frame")
 mainFrame.Size = UDim2.new(0, 316, 0, 336)
 mainFrame.Position = UDim2.new(0, 12, 0, 16)
@@ -1524,7 +1488,6 @@ stroke.Color = Color3.fromRGB(51, 65, 85)
 stroke.Thickness = 1.5
 stroke.Parent = mainFrame
 
--- Thanh tiêu đề
 local topBar = Instance.new("Frame")
 topBar.Size = UDim2.new(1, -14, 0, 30)
 topBar.Position = UDim2.new(0, 7, 0, 5)
@@ -1544,7 +1507,6 @@ titleLbl.Parent = topBar
 local btnMin = makeBtn(topBar, "_", Color3.fromRGB(51, 65, 85), UDim2.new(0, 30, 0, 26), UDim2.new(1, -64, 0, 2))
 local btnClose = makeBtn(topBar, "X", Color3.fromRGB(185, 28, 28), UDim2.new(0, 30, 0, 26), UDim2.new(1, -30, 0, 2))
 
--- Thanh trạng thái
 statusLbl = Instance.new("TextLabel")
 statusLbl.Text = "Trạng thái: Chờ | %: -- | Roll: 0 | Chuyển: 0"
 statusLbl.Size = UDim2.new(1, -14, 0, 32)
@@ -1557,7 +1519,6 @@ statusLbl.TextWrapped = true
 statusLbl.Parent = mainFrame
 addCorner(statusLbl, 6)
 
--- Thanh tab
 local tabBar = Instance.new("Frame")
 tabBar.Size = UDim2.new(1, -14, 0, 28)
 tabBar.Position = UDim2.new(0, 7, 0, 75)
@@ -1569,14 +1530,12 @@ local tabTrf = makeBtn(tabBar, "CHUYỂN", Color3.fromRGB(51, 65, 85), UDim2.new
 local tabCfg = makeBtn(tabBar, "CÀI ĐẶT", Color3.fromRGB(51, 65, 85), UDim2.new(0.24, 0, 1, 0), UDim2.new(0.506, 0, 0, 0))
 local tabLog = makeBtn(tabBar, "LOG", Color3.fromRGB(51, 65, 85), UDim2.new(0.24, 0, 1, 0), UDim2.new(0.76, 0, 0, 0))
 
--- Khung nội dung tab
 local contentFrame = Instance.new("Frame")
 contentFrame.Size = UDim2.new(1, -14, 1, -114)
 contentFrame.Position = UDim2.new(0, 7, 0, 108)
 contentFrame.BackgroundTransparency = 1
 contentFrame.Parent = mainFrame
 
--- === TAB 1: CHẠY ===
 local pageRun = Instance.new("Frame")
 pageRun.Size = UDim2.new(1, 0, 1, 0)
 pageRun.BackgroundTransparency = 1
@@ -1610,7 +1569,6 @@ local btnDmg = makeBtn(pageRun, "DMG: BẬT", Color3.fromRGB(4, 120, 87), UDim2.
 local btnSpa = makeBtn(pageRun, "SPA: BẬT", Color3.fromRGB(4, 120, 87), UDim2.new(0.32, 0, 0, 26), UDim2.new(0.34, 0, 0, 172))
 local btnRng = makeBtn(pageRun, "RNG: BẬT", Color3.fromRGB(4, 120, 87), UDim2.new(0.32, 0, 0, 26), UDim2.new(0.68, 0, 0, 172))
 
--- === TAB 2: CHUYỂN STAT (CÓ LỌC PHA) ===
 local pageTrf = Instance.new("Frame")
 pageTrf.Size = UDim2.new(1, 0, 1, 0)
 pageTrf.BackgroundTransparency = 1
@@ -1659,7 +1617,6 @@ local btnTrfRng = makeBtn(pageTrf, "RNG: BẬT", Color3.fromRGB(4, 120, 87), UDi
 local btnTelePadManual = makeBtn(pageTrf, "TELE BỆ STAT", Color3.fromRGB(51, 65, 85), UDim2.new(1, 0, 0, 24), UDim2.new(0, 0, 0, 170))
 btnTelePadManual.TextSize = 11
 
--- === TAB 3: CÀI ĐẶT ===
 local pageCfg = Instance.new("ScrollingFrame")
 pageCfg.Size = UDim2.new(1, 0, 1, 0)
 pageCfg.CanvasSize = UDim2.new(0, 0, 0, 225)
@@ -1735,7 +1692,6 @@ addStepperRow(180, "Lượt chuyển max:", function() return cfg.transferMaxCyc
 	cfg.transferMaxCycles = math.max(1, cfg.transferMaxCycles + d * 5)
 end)
 
--- === TAB 4: LOG ===
 local pageLog = Instance.new("Frame")
 pageLog.Size = UDim2.new(1, 0, 1, 0)
 pageLog.BackgroundTransparency = 1
@@ -1770,7 +1726,6 @@ logLbl.TextXAlignment = Enum.TextXAlignment.Left
 logLbl.TextYAlignment = Enum.TextYAlignment.Top
 logLbl.Parent = logScroll
 
--- ==================== HÀM CẬP NHẬT UI & KÉO THẢ ====================
 local function clampPosition(target, xOff, yOff)
 	local cam = workspace.CurrentCamera
 	local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
@@ -2564,4 +2519,4 @@ btnToggleRun.MouseButton1Click:Connect(function()
 	end)
 end)
 
-addLog("Đã tải bản chính (No-Touch Keep + Safe GUI mount).")
+addLog("Đã tải bản chính (Safe Keep No-Touch).")
