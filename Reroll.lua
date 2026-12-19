@@ -13,15 +13,36 @@ local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 
 local UI_NAME = "ACX_AutoStatReroll_UI"
-local uiParent = (type(gethui) == "function" and gethui()) or CoreGui
-pcall(function()
-	local old = uiParent:FindFirstChild(UI_NAME)
-	if old then old:Destroy() end
-end)
-pcall(function()
-	local old2 = playerGui:FindFirstChild(UI_NAME)
-	if old2 then old2:Destroy() end
-end)
+
+local function getSafeGuiParent()
+	if type(gethui) == "function" then
+		local ok, h = pcall(gethui)
+		if ok and h then
+			return h
+		end
+	end
+	local okCG = pcall(function()
+		return CoreGui:GetChildren()
+	end)
+	if okCG then
+		return CoreGui
+	end
+	return playerGui
+end
+
+local uiParent = getSafeGuiParent()
+
+local function safeDestroyExisting(parent, name)
+	if not parent then return end
+	pcall(function()
+		local old = parent:FindFirstChild(name)
+		if old then old:Destroy() end
+	end)
+end
+
+safeDestroyExisting(uiParent, UI_NAME)
+safeDestroyExisting(CoreGui, UI_NAME)
+safeDestroyExisting(playerGui, UI_NAME)
 
 -- ==================== CẤU HÌNH ====================
 local cfg = {
@@ -1442,10 +1463,24 @@ local screenGui = Instance.new("ScreenGui")
 screenGui.Name = UI_NAME
 screenGui.ResetOnSpawn = false
 screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-local okParent = pcall(function() screenGui.Parent = uiParent end)
-if not okParent then
-	screenGui.Parent = playerGui
+
+local function mountScreenGui(sg)
+	local targets = { uiParent, CoreGui, playerGui }
+	for _, target in ipairs(targets) do
+		if target then
+			local ok = pcall(function()
+				sg.Parent = target
+			end)
+			if ok and sg.Parent == target then
+				return target
+			end
+		end
+	end
+	sg.Parent = playerGui
+	return playerGui
 end
+
+mountScreenGui(screenGui)
 
 local function addCorner(obj, r)
 	local c = Instance.new("UICorner")
@@ -2393,117 +2428,140 @@ btnToggleRun.MouseButton1Click:Connect(function()
 				else
 					task.wait(0.25)
 				end
-				continue
-			end
-
-			if hasConfirmPopup(items) then
+			elseif hasConfirmPopup(items) then
 				addLog("Phát hiện popup cảnh báo bộ lọc -> Đổi sang Slot #1.")
 				if not handleSwitch("Popup cảnh báo") then break end
-				continue
-			end
-
-			if (not hasLoadedUnitOnStatPotential(items)) and hasNoUnitSelected(items) then
+			elseif (not hasLoadedUnitOnStatPotential(items)) and hasNoUnitSelected(items) then
 				addLog("Chưa có unit nào được chọn -> Mở chọn Slot #1.")
 				if not handleSwitch("Chưa chọn unit") then break end
-				continue
-			end
-
-			local pct = getWorthinessPercent(items)
-			local sss = detectSSSByStatLine(items)
-
-			if not pct then
-				setStatus("Không thấy % Worthiness... | Roll: " .. rollCount)
-				task.wait(0.8)
-				continue
-			end
-
-			local sig = buildSignature(items, pct, sss.hasTarget)
-
-			if sss.hasTarget then
-				if lastAct == "CONVERT" and sig == lastSig then
-					convertStall = convertStall + 1
-					addLog("Chuyển đổi không đổi (" .. convertStall .. "/" .. cfg.maxStall .. ")")
-					if convertStall >= cfg.maxStall then
-						if not handleSwitch("Không chuyển đổi được nữa") then break end
-						continue
-					end
-				else
-					if lastAct == "CONVERT" then
-						unitActionCount = unitActionCount + 1
-					end
-					convertStall = 0
-				end
-
-				local btnConv = findConvertButton(items)
-				if not btnConv then
-					if not handleSwitch("Không thấy nút Convert / Chuyển đổi") then break end
-					continue
-				end
-
-				lastSig = sig
-				lastAct = "CONVERT"
-				rollStall = 0
-
-				local matchedStr = table.concat(sss.matchedNames, ",")
-				setStatus("Ra SSS [" .. matchedStr .. "] -> Bấm Convert (TOUCH)...")
-				addLog("Ra SSS [" .. matchedStr .. "] -> Bấm Convert (TOUCH)")
-				clickButtonConvertAsync(btnConv)
-
-				if cfg.confirmDelay > 0 then
-					task.wait(math.min(cfg.confirmDelay, 0.35))
-				end
-				if not isRunning then break end
-
-				local btnConfirm = waitUntil(function()
-					local popItems = scanVisibleLabels()
-					return findConfirmButton(popItems)
-				end, math.max(cfg.confirmDelay + 0.6, 1.3), 0.12)
-
-				if btnConfirm then
-					setStatus("Đang bấm Confirm / Xác nhận (TOUCH)...")
-					addLog("Bấm Confirm (TOUCH)")
-					clickButtonConvertAsync(btnConfirm)
-				else
-					addLog("Chưa thấy nút Confirm sau khi bấm Convert.")
-				end
-
-				task.wait(0.45)
-				continue
-			end
-
-			if pct < cfg.minPercent then
-				if not handleSwitch(pct .. "% dưới mốc " .. cfg.minPercent .. "%") then break end
-				continue
-			end
-
-			if lastAct == "ROLL" and sig == lastSig then
-				rollStall = rollStall + 1
-				addLog("Quay không đổi (" .. rollStall .. "/" .. cfg.maxStall .. ") | %: " .. pct .. "%")
-				if rollStall >= cfg.maxStall then
-					if not handleSwitch("Hết lượt hoặc không quay được nữa") then break end
-					continue
-				end
 			else
-				rollStall = 0
+				local pct = getWorthinessPercent(items)
+				local sss = detectSSSByStatLine(items)
+
+				if not pct then
+					setStatus("Không thấy % Worthiness... | Roll: " .. rollCount)
+					task.wait(0.8)
+				else
+					local sig = buildSignature(items, pct, sss.hasTarget)
+
+					if sss.hasTarget then
+						if lastAct == "CONVERT" and sig == lastSig then
+							convertStall = convertStall + 1
+							addLog("Chuyển đổi không đổi (" .. convertStall .. "/" .. cfg.maxStall .. ")")
+							if convertStall >= cfg.maxStall then
+								if not handleSwitch("Không chuyển đổi được nữa") then break end
+							else
+								local btnConv = findConvertButton(items)
+								if not btnConv then
+									if not handleSwitch("Không thấy nút Convert / Chuyển đổi") then break end
+								else
+									lastSig = sig
+									lastAct = "CONVERT"
+									rollStall = 0
+									local matchedStr = table.concat(sss.matchedNames, ",")
+									setStatus("Ra SSS [" .. matchedStr .. "] -> Bấm Convert (TOUCH)...")
+									addLog("Ra SSS [" .. matchedStr .. "] -> Bấm Convert (TOUCH)")
+									clickButtonConvertAsync(btnConv)
+									if cfg.confirmDelay > 0 then
+										task.wait(math.min(cfg.confirmDelay, 0.35))
+									end
+									if isRunning then
+										local btnConfirm = waitUntil(function()
+											return findConfirmButton(scanVisibleLabels())
+										end, math.max(cfg.confirmDelay + 0.6, 1.3), 0.12)
+										if btnConfirm then
+											setStatus("Đang bấm Confirm / Xác nhận (TOUCH)...")
+											addLog("Bấm Confirm (TOUCH)")
+											clickButtonConvertAsync(btnConfirm)
+										else
+											addLog("Chưa thấy nút Confirm sau khi bấm Convert.")
+										end
+									end
+									task.wait(0.45)
+								end
+							end
+						else
+							if lastAct == "CONVERT" then
+								unitActionCount = unitActionCount + 1
+							end
+							convertStall = 0
+							local btnConv = findConvertButton(items)
+							if not btnConv then
+								if not handleSwitch("Không thấy nút Convert / Chuyển đổi") then break end
+							else
+								lastSig = sig
+								lastAct = "CONVERT"
+								rollStall = 0
+								local matchedStr = table.concat(sss.matchedNames, ",")
+								setStatus("Ra SSS [" .. matchedStr .. "] -> Bấm Convert (TOUCH)...")
+								addLog("Ra SSS [" .. matchedStr .. "] -> Bấm Convert (TOUCH)")
+								clickButtonConvertAsync(btnConv)
+								if cfg.confirmDelay > 0 then
+									task.wait(math.min(cfg.confirmDelay, 0.35))
+								end
+								if isRunning then
+									local btnConfirm = waitUntil(function()
+										return findConfirmButton(scanVisibleLabels())
+									end, math.max(cfg.confirmDelay + 0.6, 1.3), 0.12)
+									if btnConfirm then
+										setStatus("Đang bấm Confirm / Xác nhận (TOUCH)...")
+										addLog("Bấm Confirm (TOUCH)")
+										clickButtonConvertAsync(btnConfirm)
+									else
+										addLog("Chưa thấy nút Confirm sau khi bấm Convert.")
+									end
+								end
+								task.wait(0.45)
+							end
+						end
+					elseif pct < cfg.minPercent then
+						if not handleSwitch(pct .. "% dưới mốc " .. cfg.minPercent .. "%") then break end
+					else
+						if lastAct == "ROLL" and sig == lastSig then
+							rollStall = rollStall + 1
+							addLog("Quay không đổi (" .. rollStall .. "/" .. cfg.maxStall .. ") | %: " .. pct .. "%")
+							if rollStall >= cfg.maxStall then
+								if not handleSwitch("Hết lượt hoặc không quay được nữa") then break end
+							else
+								local btnRoll, itRoll = findRerollButton(items)
+								if not btnRoll then
+									setStatus("Không tìm thấy nút Reroll / Quay lại!")
+									task.wait(0.8)
+								else
+									lastSig = sig
+									lastAct = "ROLL"
+									convertStall = 0
+									rollCount = rollCount + 1
+									unitActionCount = unitActionCount + 1
+									setStatus("Chạy | %: " .. pct .. "% | Đổi: " .. switchCount .. " | Roll: " .. rollCount)
+									addLog("Quay #" .. rollCount .. " [" .. (itRoll and itRoll.primary or "Reroll") .. "] | %: " .. pct .. "%")
+									clickButton(btnRoll, cfg.clickMode)
+									task.wait(cfg.rollDelay)
+								end
+							end
+						else
+							rollStall = 0
+							local btnRoll, itRoll = findRerollButton(items)
+							if not btnRoll then
+								setStatus("Không tìm thấy nút Reroll / Quay lại!")
+								task.wait(0.8)
+							else
+								lastSig = sig
+								lastAct = "ROLL"
+								convertStall = 0
+								rollCount = rollCount + 1
+								unitActionCount = unitActionCount + 1
+								setStatus("Chạy | %: " .. pct .. "% | Đổi: " .. switchCount .. " | Roll: " .. rollCount)
+								addLog("Quay #" .. rollCount .. " [" .. (itRoll and itRoll.primary or "Reroll") .. "] | %: " .. pct .. "%")
+								clickButton(btnRoll, cfg.clickMode)
+								task.wait(cfg.rollDelay)
+							end
+						end
+					end
+				end
 			end
-
-			local btnRoll, itRoll = findRerollButton(items)
-			if not btnRoll then
-				setStatus("Không tìm thấy nút Reroll / Quay lại!")
-				task.wait(0.8)
-				continue
-			end
-
-			lastSig = sig
-			lastAct = "ROLL"
-			convertStall = 0
-
-			rollCount = rollCount + 1
-			unitActionCount = unitActionCount + 1
-			setStatus("Chạy | %: " .. pct .. "% | Đổi: " .. switchCount .. " | Roll: " .. rollCount)
-			addLog("Quay #" .. rollCount .. " [" .. (itRoll and itRoll.primary or "Reroll") .. "] | %: " .. pct .. "%")
-			clickButton(btnRoll, cfg.clickMode)
-			task.wait(cfg.rollDelay)
 		end
 	end)
 end)
+
+addLog("Đã tải bản chính (No-Touch Keep + Safe GUI mount).")
