@@ -1,7 +1,7 @@
 -- AUTO STAT REROLL & TRANSFER - ANIME CRUSADERS X (Luau)
 -- Tích hợp:
 -- 1. Tab CHẠY: Tự lọc Worthiness, chọn Slot #1, quay SSS, Convert + Confirm không bị đơ
--- 2. Tab CHUYỂN: Mở Keep an toàn không Touch (lọc nút đóng, chỉ fire connection hợp lệ) -> Lọc Pha -> Auto Transfer
+-- 2. Tab CHUYỂN: Mở Keep an toàn không Touch -> Collection 2 bước (Filters -> Slot #1 + Select) -> Auto Transfer
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -88,6 +88,7 @@ local rollCount = 0
 local switchCount = 0
 local transferCount = 0
 local currentFilterPhase = 1
+local collectionFilteredOnce = false
 local logEntries = {}
 local MAX_LOGS = 60
 
@@ -1318,6 +1319,7 @@ local function stepTransferOnce()
 			addLog("Confirm Stat Fusion -> bấm Fuse (TOUCH)")
 			clickButtonConvertAsync(btnFuse)
 			task.wait(0.65)
+			collectionFilteredOnce = false
 			return true, "fused"
 		end
 	end
@@ -1325,6 +1327,7 @@ local function stepTransferOnce()
 	if isStatTransferScreen(items) then
 		if hasKeepNoUnit(items) then
 			if triggerKeepOpenNoTouch(items) then
+				collectionFilteredOnce = false
 				task.wait(0.55)
 				return true, "opened_keep_pool_no_touch"
 			end
@@ -1362,6 +1365,7 @@ local function stepTransferOnce()
 				addLog("Bấm Fuse (TOUCH)")
 				clickButtonConvertAsync(btnFuse)
 				task.wait(0.65)
+				collectionFilteredOnce = false
 			end
 		end
 		return true, "transferred"
@@ -1369,56 +1373,67 @@ local function stepTransferOnce()
 
 	if isFiltersModalOpen(items) then
 		local gradeBtns = findGradeSSSButtonsInFilter(items)
-		if #gradeBtns == 0 then
-			return false, "Không tìm thấy ô SSS tương ứng trong Filter Settings"
-		end
-		for _, g in ipairs(gradeBtns) do
-			addLog("Lọc Token SSS: " .. g.key)
-			clickButtonTouch(g.btn)
-			task.wait(0.18)
+		if #gradeBtns > 0 then
+			for _, g in ipairs(gradeBtns) do
+				addLog("Lọc Token SSS: " .. g.key)
+				clickButtonTouch(g.btn)
+				task.wait(0.18)
+			end
 		end
 		local btnApply = findButtonStrict(scanVisibleLabels(), { "apply" }, nil, nil, 15)
 		if not btnApply then
 			return false, "Không thấy nút Apply trong Filter Settings"
 		end
-		addLog("Bấm Apply bộ lọc Token SSS")
+		addLog("Bước 1/2 (Filter): Bấm Apply")
 		clickButtonTouch(btnApply)
+		collectionFilteredOnce = true
 		task.wait(0.45)
 		return true, "filtered"
 	end
 
 	if isCollectionOpen(items) then
 		local btnSelect = findButtonStrict(items, { "select" }, nil, nil, 12)
-		local hasFilterActive = false
-		for _, it in ipairs(items) do
-			if textMatchesAny(it.texts, { "filters (" }) then
-				hasFilterActive = true
-				break
+		local hasFilterActive = collectionFilteredOnce
+		if not hasFilterActive then
+			for _, it in ipairs(items) do
+				if textMatchesAny(it.texts, { "filters (", "picked" }) then
+					hasFilterActive = true
+					break
+				end
 			end
 		end
 
-		if hasFilterActive then
-			local slots = findUnitSlots()
-			if #slots > 0 then
-				addLog("Chọn Slot đầu tiên")
-				clickButtonTouch(slots[1])
-				task.wait(0.35)
+		-- Bước 1: Bấm Filters trước khi chọn Slot #1
+		if not hasFilterActive then
+			local btnFilter = findButtonStrict(items, { "filters" }, { "filters" }, nil, 16)
+			if btnFilter then
+				addLog("Bước 1/2: Bấm Filters")
+				clickButtonTouch(btnFilter)
+				task.wait(0.45)
+				return true, "opened_filter"
 			end
-			if btnSelect then
-				addLog("Bấm Select")
-				clickButtonTouch(btnSelect)
-				task.wait(0.55)
-				return true, "selected"
-			end
+			return false, "Không thấy nút Filters trong Collection"
 		end
 
-		local btnFilter = findButtonStrict(items, { "filters" }, { "filters" }, nil, 16)
-		if btnFilter then
-			addLog("Mở Filters")
-			clickButtonTouch(btnFilter)
-			task.wait(0.45)
-			return true, "opened_filter"
+		-- Bước 2: Sau khi đã Filter mới chọn Slot #1 và bấm Select
+		local slots = findUnitSlots()
+		if #slots == 0 then
+			return false, "Không còn unit/token nào ở Slot #1 sau khi lọc"
 		end
+
+		addLog("Bước 2/2: Chọn Slot #1 (" .. slots[1].Name .. ")")
+		clickButtonTouch(slots[1])
+		task.wait(0.35)
+
+		if btnSelect then
+			addLog("Chốt Slot #1 -> bấm Select")
+			clickButtonTouch(btnSelect)
+			collectionFilteredOnce = false
+			task.wait(0.55)
+			return true, "selected"
+		end
+		collectionFilteredOnce = false
+		return true, "picked_slot1"
 	end
 
 	return false, "Hãy mở Stat Transfer hoặc Items > Tokens trước khi chạy"
@@ -1749,7 +1764,7 @@ local function makeDraggable(handle, target, onTap)
 		end
 	end)
 	UserInputService.InputChanged:Connect(function(input)
-		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType.Touch) then
 			local delta = input.Position - dragStart
 			if math.abs(delta.X) > 6 or math.abs(delta.Y) > 6 then moved = true end
 			local nx, ny = clampPosition(target, startPos.X.Offset + delta.X, startPos.Y.Offset + delta.Y)
@@ -1896,6 +1911,7 @@ btnToggleTransfer.MouseButton1Click:Connect(function()
 	isRunning = false
 	isTransferRunning = true
 	transferCount = 0
+	collectionFilteredOnce = false
 	btnToggleTransfer.Text = "DỪNG CHUYỂN STAT"
 	btnToggleTransfer.BackgroundColor3 = Color3.fromRGB(185, 28, 28)
 	addLog("Bắt đầu Auto Stat Transfer")
@@ -2519,4 +2535,4 @@ btnToggleRun.MouseButton1Click:Connect(function()
 	end)
 end)
 
-addLog("Đã tải bản chính (Safe Keep No-Touch).")
+addLog("Đã tải bản chính (Collection 2 bước: Filter -> Slot #1).")
