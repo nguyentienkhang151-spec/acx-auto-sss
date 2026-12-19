@@ -1,9 +1,9 @@
 -- AUTO STAT REROLL & TRANSFER - ANIME CRUSADERS X (Luau)
--- Bản tổng hợp 100% NO-TOUCH v4:
--- 1. Tab CHUYỂN ưu tiên bấm thẳng nút Select trước (tự nhớ event ăn), fallback Slot #1 -> Select
--- 2. Thêm nút TEST SELECT ngay trong tab CHUYỂN để test trực tiếp trên màn Collection
--- 3. Thử đủ 7 sự kiện (kể cả InputBegan+InputEnded & firesignal) + tối ưu nhẹ máy cho 25 FPS
--- 4. Giữ sửa lỗi nút Hit trong suốt, tự Clear bộ lọc cũ & bắt lỗi pcall
+-- Bản tổng hợp v5 (NO-TOUCH + TOUCH RIÊNG CHO COLLECTION):
+-- 1. Giữ 100% NO-TOUCH cho Filters, Tradeable, Stat Grades, Worthiness, Transfer, Fuse, Reroll, Convert
+-- 2. Riêng bước chọn Slot #1 & nút Select trong Collection dùng VirtualInputManager (Mouse/Touch + tự bù GuiInset)
+-- 3. Tự nháy chấm đỏ/vàng (0.45s) tại tọa độ chạm + tự tạm ẩn menu bot nếu che trúng Slot #1
+-- 4. Nếu Select đóng Collection mà KEEP/SACRIFICE vẫn trống -> tự chuyển sang Touch Slot #1 -> Touch Select
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -46,6 +46,7 @@ local function safeDestroyExisting(parent, name)
 end
 
 safeDestroyExisting(uiParent, UI_NAME)
+safeDestroyExisting(uiParent, "ACX_TouchDot")
 safeDestroyExisting(CoreGui, UI_NAME)
 safeDestroyExisting(playerGui, UI_NAME)
 
@@ -60,6 +61,7 @@ local cfg = {
 	autoSwitch = true,
 	autoFilter = true,
 	autoTeleport = false,
+	touchForSelect = true,
 	targetDmg = true,
 	targetSpa = true,
 	targetRng = true,
@@ -127,10 +129,12 @@ local logEntries = {}
 local MAX_LOGS = 90
 local cleanupConns = {}
 
+local screenGui = nil
 local statusLbl = nil
 local logLbl = nil
 local mainFrame = nil
 local fabBtn = nil
+local ui = {}
 
 local function addLog(msg)
 	local t = os.date("%H:%M:%S")
@@ -164,7 +168,7 @@ end
 local function isOwnBotGui(obj)
 	local cur = obj
 	while cur do
-		if cur.Name == UI_NAME then
+		if cur.Name == UI_NAME or cur.Name == "ACX_TouchDot" then
 			return true
 		end
 		cur = cur.Parent
@@ -203,7 +207,7 @@ local function isHierarchyVisible(obj)
 	if isOwnBotGui(obj) then return false end
 	local cur = obj
 	while cur and cur ~= playerGui and cur ~= CoreGui do
-		if cur.Name == UI_NAME then return false end
+		if cur.Name == UI_NAME or cur.Name == "ACX_TouchDot" then return false end
 		if cur:IsA("LayerCollector") then
 			if not cur.Enabled then return false end
 			return true
@@ -1499,6 +1503,244 @@ local function waitUnitSettleAfterPick()
 	end, 1.2, 0.18)
 end
 
+-- ==================== MODULE TOUCH RIÊNG CHO COLLECTION (Slot #1 & Select) ====================
+local Touch = {
+	id = 100,
+	detected = nil, -- { mode = "MOUSE"|"TOUCH", alt = false }
+	needSlotFirst = false,
+	slotTryIdx = 1,
+	vim = nil,
+}
+
+local SLOT_TOUCH_MODES = {
+	{ mode = "MOUSE", alt = false },
+	{ mode = "TOUCH", alt = false },
+	{ mode = "MOUSE", alt = true },
+	{ mode = "TOUCH", alt = true },
+}
+
+function Touch.getVim()
+	if Touch.vim then return Touch.vim end
+	local ok, svc = pcall(function()
+		return game:GetService("VirtualInputManager")
+	end)
+	if ok and svc then
+		Touch.vim = svc
+		return svc
+	end
+	return nil
+end
+
+function Touch.showDot(x, y, isAlt)
+	task.spawn(function()
+		local ok, dg = pcall(function()
+			local g = Instance.new("ScreenGui")
+			g.Name = "ACX_TouchDot"
+			g.IgnoreGuiInset = true
+			g.DisplayOrder = 999999
+			g.ResetOnSpawn = false
+			pcall(function() g.ScreenInsets = Enum.ScreenInsets.None end)
+			g.Parent = uiParent or playerGui
+
+			local dot = Instance.new("Frame")
+			dot.Size = UDim2.new(0, 12, 0, 12)
+			dot.AnchorPoint = Vector2.new(0.5, 0.5)
+			dot.Position = UDim2.new(0, math.floor(x), 0, math.floor(y))
+			dot.BackgroundColor3 = isAlt and Color3.fromRGB(250, 204, 21) or Color3.fromRGB(239, 68, 68)
+			dot.BorderSizePixel = 0
+			dot.Active = false
+			dot.Selectable = false
+			local c = Instance.new("UICorner")
+			c.CornerRadius = UDim.new(1, 0)
+			c.Parent = dot
+			dot.Parent = g
+			return g
+		end)
+		if ok and dg then
+			task.wait(0.45)
+			pcall(function() dg:Destroy() end)
+		end
+	end)
+end
+
+function Touch.getCoords(obj)
+	if not obj or not obj.Parent then return nil, nil end
+	local pos = obj.AbsolutePosition
+	local sz = obj.AbsoluteSize
+	local rawX = pos.X + sz.X * 0.5
+	local rawY = pos.Y + sz.Y * 0.5
+	local sg = obj:FindFirstAncestorOfClass("ScreenGui")
+	local inset = GuiService:GetGuiInset()
+	local ignoreInset = (sg and sg.IgnoreGuiInset) or false
+	local primary, alt
+	if ignoreInset then
+		primary = Vector2.new(rawX, rawY)
+		if inset.X > 0 or inset.Y > 0 then
+			alt = Vector2.new(rawX + inset.X, rawY + inset.Y)
+		end
+	else
+		primary = Vector2.new(rawX + inset.X, rawY + inset.Y)
+		if inset.X > 0 or inset.Y > 0 then
+			alt = Vector2.new(rawX, rawY)
+		end
+	end
+	return primary, alt, ignoreInset, inset
+end
+
+function Touch.tapAt(x, y, mode, isAlt)
+	local vim = Touch.getVim()
+	if not vim then
+		return false, "thiếu VirtualInputManager"
+	end
+	local cam = workspace.CurrentCamera
+	local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+	local tx = math.clamp(math.floor(x + 0.5), 1, math.max(1, math.floor(vp.X - 1)))
+	local ty = math.clamp(math.floor(y + 0.5), 1, math.max(1, math.floor(vp.Y - 1)))
+
+	local myInset = (screenGui and (not screenGui.IgnoreGuiInset)) and GuiService:GetGuiInset() or Vector2.zero
+	local gx, gy = tx - myInset.X, ty - myInset.Y
+	local hideMain, hideFab = false, false
+	if mainFrame and mainFrame.Visible then
+		local mp, ms = mainFrame.AbsolutePosition, mainFrame.AbsoluteSize
+		if gx >= mp.X - 4 and gx <= mp.X + ms.X + 4 and gy >= mp.Y - 4 and gy <= mp.Y + ms.Y + 4 then
+			hideMain = true
+			mainFrame.Visible = false
+		end
+	end
+	if fabBtn and fabBtn.Visible then
+		local fp, fs = fabBtn.AbsolutePosition, fabBtn.AbsoluteSize
+		if gx >= fp.X - 4 and gx <= fp.X + fs.X + 4 and gy >= fp.Y - 4 and gy <= fp.Y + fs.Y + 4 then
+			hideFab = true
+			fabBtn.Visible = false
+		end
+	end
+	if hideMain or hideFab then
+		task.wait(0.06)
+	end
+
+	Touch.showDot(tx, ty, isAlt)
+
+	local ok1, ok2, errMsg = false, false, nil
+	if mode == "TOUCH" then
+		Touch.id = Touch.id + 1
+		local tid = Touch.id
+		ok1, errMsg = pcall(function() vim:SendTouchEvent(tid, 0, tx, ty) end)
+		task.wait(0.06)
+		local e2
+		ok2, e2 = pcall(function() vim:SendTouchEvent(tid, 2, tx, ty) end)
+		if ok1 and (not ok2) then errMsg = e2 end
+	else
+		pcall(function() vim:SendMouseMoveEvent(tx, ty, game) end)
+		task.wait(0.02)
+		ok1, errMsg = pcall(function() vim:SendMouseButtonEvent(tx, ty, 0, true, game, 0) end)
+		task.wait(0.06)
+		local e2
+		ok2, e2 = pcall(function() vim:SendMouseButtonEvent(tx, ty, 0, false, game, 0) end)
+		if ok1 and (not ok2) then errMsg = e2 end
+	end
+
+	if hideMain or hideFab then
+		task.wait(0.08)
+		if hideMain and mainFrame and mainFrame.Parent and (not isCollapsed) then
+			mainFrame.Visible = true
+		end
+		if hideFab and fabBtn and fabBtn.Parent and isCollapsed then
+			fabBtn.Visible = true
+		end
+	end
+
+	if ok1 and ok2 then
+		return true, string.format("%s(%d,%d%s)", mode, tx, ty, isAlt and ",alt" or "")
+	end
+	return false, string.format("%s lỗi: %s", mode, tostring(errMsg))
+end
+
+function Touch.tapSelect(selCands, isClosedOverride)
+	if (not selCands) or #selCands == 0 then
+		return false, "không tìm thấy nút Select"
+	end
+	local target = selCands[1]
+	local primary, alt, ignoreInset, inset = Touch.getCoords(target)
+	if not primary then
+		return false, "Select mất Parent"
+	end
+	addLog(string.format("Touch Select: %s %dx%d | ign=%s | inset=(%d,%d)",
+		target.Name,
+		math.floor(target.AbsoluteSize.X),
+		math.floor(target.AbsoluteSize.Y),
+		tostring(ignoreInset),
+		math.floor(inset.X),
+		math.floor(inset.Y)
+	))
+
+	local tries = {}
+	if Touch.detected then
+		table.insert(tries, Touch.detected)
+	end
+	for _, entry in ipairs(SLOT_TOUCH_MODES) do
+		if (not entry.alt) or alt then
+			local dup = false
+			for _, t in ipairs(tries) do
+				if t.mode == entry.mode and t.alt == entry.alt then
+					dup = true
+					break
+				end
+			end
+			if not dup then
+				table.insert(tries, entry)
+			end
+		end
+	end
+
+	local lastInfo = "no_try"
+	for _, entry in ipairs(tries) do
+		if (not target.Parent) or (not isHierarchyVisible(target)) then
+			return true, lastInfo
+		end
+		local pt = entry.alt and alt or primary
+		if pt then
+			local okTap, info = Touch.tapAt(pt.X, pt.Y, entry.mode, entry.alt)
+			lastInfo = info
+			addLog("  > " .. tostring(info))
+			if okTap then
+				local closed = waitUntil(function()
+					if isClosedOverride then
+						return isClosedOverride(target)
+					end
+					if (not target.Parent) or (not isHierarchyVisible(target)) then
+						return true
+					end
+					return not isCollectionOpen(scanVisibleLabels())
+				end, 0.72, 0.22)
+				if closed then
+					Touch.detected = { mode = entry.mode, alt = entry.alt }
+					return true, info
+				end
+			end
+		end
+	end
+
+	return false, lastInfo
+end
+
+function Touch.tapSlot(slotObj)
+	if not slotObj or not slotObj.Parent then
+		return false, "slot nil"
+	end
+	local primary, alt = Touch.getCoords(slotObj)
+	if not primary then
+		return false, "không lấy được tọa độ Slot"
+	end
+	local pick = Touch.detected or SLOT_TOUCH_MODES[Touch.slotTryIdx] or SLOT_TOUCH_MODES[1]
+	local useAlt = pick.alt and (alt ~= nil)
+	local pt = useAlt and alt or primary
+	local ok, info = Touch.tapAt(pt.X, pt.Y, pick.mode, useAlt)
+	if not ok and pick.mode == "MOUSE" then
+		ok, info = Touch.tapAt(pt.X, pt.Y, "TOUCH", useAlt)
+	end
+	return ok, info
+end
+
 -- ==================== HELPER CHUNG CHO BẢNG FILTERS ====================
 local function findFiltersScrollFrame(modalRoot)
 	if not modalRoot then return nil end
@@ -1904,7 +2146,7 @@ local function logCollectionScrolls()
 	addLog("Scroll đang hiện: " .. ((#info > 0) and table.concat(info, ", ") or "không thấy"))
 end
 
--- ==================== DÒ & BẤM THẲNG NÚT SELECT (NO-TOUCH v4) ====================
+-- ==================== DÒ & BẤM NÚT SELECT (NO-TOUCH / TOUCH) ====================
 local function collectSelectCandidates(items)
 	local cam = workspace.CurrentCamera
 	local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
@@ -1949,7 +2191,12 @@ local function collectSelectCandidates(items)
 	end)
 
 	local bestObj = matches[1].it.obj
-	local cands = collectButtonCandidates(bestObj, 340, 140)
+	local cands = {}
+	for _, c in ipairs(collectButtonCandidates(bestObj, 340, 140)) do
+		if c.AbsoluteSize.X >= 20 and c.AbsoluteSize.Y >= 14 and isOnScreen(c) then
+			table.insert(cands, c)
+		end
+	end
 	if bestObj:IsA("GuiButton") then
 		local found = false
 		for _, c in ipairs(cands) do
@@ -1961,7 +2208,11 @@ local function collectSelectCandidates(items)
 	end
 	if #cands == 0 then
 		local enc = findEnclosingButton(bestObj, matches[1].it.x, matches[1].it.y, 340, 140)
-		if enc then table.insert(cands, enc) end
+		if enc then
+			table.insert(cands, enc)
+		else
+			table.insert(cands, bestObj)
+		end
 	end
 	return cands
 end
@@ -1983,7 +2234,7 @@ local function clickSelectNoTouch(selCands, isClosedOverride)
 
 	local lastTried = "không có listener"
 	for idx, btn in ipairs(selCands) do
-		if btn and btn.Parent then
+		if btn and btn.Parent and btn:IsA("GuiButton") then
 			addLog(string.format("Select[%d/%d]: %s(%s) c=%s %dx%d",
 				idx, #selCands, btn.Name, btn.ClassName,
 				describeButtonConns(btn),
@@ -2027,6 +2278,13 @@ local function clickSelectNoTouch(selCands, isClosedOverride)
 	end
 
 	return false, lastTried
+end
+
+local function clickSelectSmart(selCands, isClosedOverride)
+	if cfg.touchForSelect then
+		return Touch.tapSelect(selCands, isClosedOverride)
+	end
+	return clickSelectNoTouch(selCands, isClosedOverride)
 end
 
 local function waitVerifySlotStillEmpty(targetSide)
@@ -2296,7 +2554,7 @@ end
 local function stepTransferOnce()
 	local items = scanVisibleLabels()
 
-	-- 1) Popup Confirm Stat Fusion
+	-- 1) Popup Confirm Stat Fusion (NO-TOUCH)
 	if hasConfirmFusionPopup(items) then
 		local btnFuse = findButtonStrict(items, { "fuse", "confirm", "xác nhận" }, { "fuse" }, nil, 15)
 		if btnFuse then
@@ -2310,12 +2568,12 @@ local function stepTransferOnce()
 		end
 	end
 
-	-- 2) Popup Filters (nằm trên Collection)
+	-- 2) Popup Filters (NO-TOUCH)
 	if isFiltersModalOpen(items) then
 		return applyFiltersForSide(pickingSide, false)
 	end
 
-	-- 3) Màn Collection (nằm trên Stat Transfer)
+	-- 3) Màn Collection (dùng Touch riêng nếu cfg.touchForSelect = true)
 	if isCollectionOpen(items) then
 		clearStaleSearchBoxes(playerGui, false)
 
@@ -2341,28 +2599,31 @@ local function stepTransferOnce()
 
 		local targetSide = pickingSide
 
-		-- Ưu tiên 1: Bấm thẳng nút Select (dùng unit đang hiện ở khung xem trước bên phải)
-		local selCands = collectSelectCandidates(items)
-		if #selCands > 0 then
-			addLog("Bước 3/3 (" .. targetSide .. "): Bấm thẳng Select (" .. #selCands .. " ứng viên)")
-			local closed, evSel = clickSelectNoTouch(selCands)
-			addLog("Kết quả Select: " .. tostring(closed) .. " [" .. tostring(evSel) .. "]")
-			if closed then
-				if waitVerifySlotStillEmpty(targetSide) then
-					addLog("Cảnh báo: Select đóng Collection nhưng " .. targetSide .. " vẫn trống.")
-					return false, targetSide .. " vẫn trống sau khi bấm Select (" .. tostring(evSel) .. ")"
+		-- Nếu chưa cần bấm Slot #1 trước -> thử bấm thẳng Select
+		if not Touch.needSlotFirst then
+			local selCands = collectSelectCandidates(items)
+			if #selCands > 0 then
+				addLog("Bước 3/3 (" .. targetSide .. "): " .. (cfg.touchForSelect and "Touch" or "NO-TOUCH") .. " thẳng Select")
+				local closed, evSel = clickSelectSmart(selCands)
+				addLog("Kết quả Select: " .. tostring(closed) .. " [" .. tostring(evSel) .. "]")
+				if closed then
+					if waitVerifySlotStillEmpty(targetSide) then
+						Touch.needSlotFirst = true
+						addLog("Select đóng nhưng " .. targetSide .. " vẫn trống -> bật chế độ Touch Slot #1 trước rồi Select.")
+						return false, targetSide .. " trống sau Select -> sẽ tự chọn Slot #1 trước"
+					end
+					collectionFilteredOnce = false
+					didClearRetry[targetSide] = false
+					pickingSide = (targetSide == "KEEP") and "SACRIFICE" or "KEEP"
+					return true, "selected_" .. string.lower(targetSide)
 				end
-				collectionFilteredOnce = false
-				didClearRetry[targetSide] = false
-				pickingSide = (targetSide == "KEEP") and "SACRIFICE" or "KEEP"
-				return true, "selected_" .. string.lower(targetSide)
+				addLog("Select chưa đóng Collection -> thử Slot #1 rồi Select.")
+			else
+				addLog("Chưa thấy nút Select -> thử chọn Slot #1 trước.")
 			end
-			addLog("Select chưa đóng Collection -> dự phòng bấm Slot #1 rồi bấm Select lại.")
-		else
-			addLog("Chưa thấy nút Select -> thử bấm Slot #1 trước.")
 		end
 
-		-- Dự phòng 2: Chưa chọn sẵn unit / Select chưa ăn -> chọn Slot #1 rồi bấm Select lại
+		-- Bước Slot #1 -> Select (bằng Touch nếu bật cfg.touchForSelect)
 		local slots, ownerScroll = nil, nil
 		waitUntil(function()
 			local s, sf = findUnitSlots()
@@ -2376,7 +2637,7 @@ local function stepTransferOnce()
 
 		if ownerScroll then
 			pcall(function() ownerScroll.CanvasPosition = Vector2.new(0, 0) end)
-			task.wait(0.20)
+			task.wait(0.22)
 			slots = findUnitSlots()
 		end
 
@@ -2400,18 +2661,29 @@ local function stepTransferOnce()
 		end
 
 		local firstSlot = slots[1]
-		local evToTry = SLOT_EVENTS[slotEventIdx] or "Activated"
-		addLog("Dự phòng Slot #1 (" .. firstSlot.Name .. ") | thấy " .. #slots .. " unit | thử=" .. evToTry)
-		local okSlot, evSlot = clickSlotNoTouch(firstSlot, evToTry)
+		ensureVisibleInScroll(ownerScroll, firstSlot)
+		local okSlot, evSlot
+		if cfg.touchForSelect then
+			addLog("Bước 3/3 (" .. targetSide .. "): Touch Slot #1 (" .. firstSlot.Name .. ") | thấy " .. #slots .. " unit")
+			okSlot, evSlot = Touch.tapSlot(firstSlot)
+		else
+			local evToTry = SLOT_EVENTS[slotEventIdx] or "Activated"
+			addLog("Dự phòng Slot #1 (" .. firstSlot.Name .. ") | thấy " .. #slots .. " unit | thử=" .. evToTry)
+			okSlot, evSlot = clickSlotNoTouch(firstSlot, evToTry)
+		end
 		addLog("Kết quả Slot #1: " .. tostring(okSlot) .. " [" .. tostring(evSlot) .. "]")
-		task.wait(0.35)
+		task.wait(0.38)
 
 		local afterPickItems = scanVisibleLabels()
 		if not isCollectionOpen(afterPickItems) then
 			if waitVerifySlotStillEmpty(targetSide) then
 				logSlotStructure(firstSlot)
-				slotEventIdx = (slotEventIdx % #SLOT_EVENTS) + 1
-				return false, targetSide .. " vẫn trống sau khi bấm Slot #1 (" .. tostring(evSlot) .. ")"
+				if cfg.touchForSelect then
+					Touch.slotTryIdx = (Touch.slotTryIdx % #SLOT_TOUCH_MODES) + 1
+				else
+					slotEventIdx = (slotEventIdx % #SLOT_EVENTS) + 1
+				end
+				return false, targetSide .. " vẫn trống sau khi chạm Slot #1 (" .. tostring(evSlot) .. ")"
 			end
 			collectionFilteredOnce = false
 			didClearRetry[targetSide] = false
@@ -2421,13 +2693,17 @@ local function stepTransferOnce()
 
 		local selAfter = collectSelectCandidates(afterPickItems)
 		if #selAfter > 0 then
-			local closed, evSel = clickSelectNoTouch(selAfter)
+			local closed, evSel = clickSelectSmart(selAfter)
 			addLog("Select sau Slot #1: " .. tostring(closed) .. " [" .. tostring(evSel) .. "]")
 			if closed then
 				if waitVerifySlotStillEmpty(targetSide) then
 					logSlotStructure(firstSlot)
-					slotEventIdx = (slotEventIdx % #SLOT_EVENTS) + 1
-					return false, targetSide .. " vẫn trống sau Select (" .. tostring(evSel) .. ")"
+					if cfg.touchForSelect then
+						Touch.slotTryIdx = (Touch.slotTryIdx % #SLOT_TOUCH_MODES) + 1
+					else
+						slotEventIdx = (slotEventIdx % #SLOT_EVENTS) + 1
+					end
+					return false, targetSide .. " vẫn trống sau Select (" .. tostring(evSel) .. ") - kiểm tra unit có bị khóa/đang đeo không"
 				end
 				collectionFilteredOnce = false
 				didClearRetry[targetSide] = false
@@ -2437,11 +2713,15 @@ local function stepTransferOnce()
 		end
 
 		logSlotStructure(firstSlot)
-		slotEventIdx = (slotEventIdx % #SLOT_EVENTS) + 1
-		return false, "Đã bấm Select nhưng Collection chưa đóng (" .. targetSide .. ")"
+		if cfg.touchForSelect then
+			Touch.slotTryIdx = (Touch.slotTryIdx % #SLOT_TOUCH_MODES) + 1
+		else
+			slotEventIdx = (slotEventIdx % #SLOT_EVENTS) + 1
+		end
+		return false, "Đã chạm Select nhưng Collection chưa đóng (" .. targetSide .. ")"
 	end
 
-	-- 4) Nền Stat Transfer
+	-- 4) Nền Stat Transfer (NO-TOUCH)
 	if isStatTransferScreen(items) then
 		local slotState = getTransferSlotState(items)
 
@@ -2517,7 +2797,7 @@ local function stepTransferOnce()
 end
 
 -- ==================== TẠO UI NỔI TRONG GAME ====================
-local screenGui = Instance.new("ScreenGui")
+screenGui = Instance.new("ScreenGui")
 screenGui.Name = UI_NAME
 screenGui.ResetOnSpawn = false
 screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
@@ -2575,32 +2855,34 @@ mainFrame.BorderSizePixel = 0
 mainFrame.Parent = screenGui
 addCorner(mainFrame, 10)
 
-local stroke = Instance.new("UIStroke")
-stroke.Color = Color3.fromRGB(51, 65, 85)
-stroke.Thickness = 1.5
-stroke.Parent = mainFrame
+do
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = Color3.fromRGB(51, 65, 85)
+	stroke.Thickness = 1.5
+	stroke.Parent = mainFrame
 
-local topBar = Instance.new("Frame")
-topBar.Size = UDim2.new(1, -14, 0, 30)
-topBar.Position = UDim2.new(0, 7, 0, 5)
-topBar.BackgroundTransparency = 1
-topBar.Parent = mainFrame
+	ui.topBar = Instance.new("Frame")
+	ui.topBar.Size = UDim2.new(1, -14, 0, 30)
+	ui.topBar.Position = UDim2.new(0, 7, 0, 5)
+	ui.topBar.BackgroundTransparency = 1
+	ui.topBar.Parent = mainFrame
 
-local titleLbl = Instance.new("TextLabel")
-titleLbl.Text = "AUTO REROLL & TRANSFER"
-titleLbl.Size = UDim2.new(1, -70, 1, 0)
-titleLbl.BackgroundTransparency = 1
-titleLbl.TextColor3 = Color3.fromRGB(253, 224, 71)
-titleLbl.Font = Enum.Font.GothamBold
-titleLbl.TextSize = 13
-titleLbl.TextXAlignment = Enum.TextXAlignment.Left
-titleLbl.Parent = topBar
+	local titleLbl = Instance.new("TextLabel")
+	titleLbl.Text = "AUTO REROLL & TRANSFER"
+	titleLbl.Size = UDim2.new(1, -70, 1, 0)
+	titleLbl.BackgroundTransparency = 1
+	titleLbl.TextColor3 = Color3.fromRGB(253, 224, 71)
+	titleLbl.Font = Enum.Font.GothamBold
+	titleLbl.TextSize = 13
+	titleLbl.TextXAlignment = Enum.TextXAlignment.Left
+	titleLbl.Parent = ui.topBar
 
-local btnMin = makeBtn(topBar, "_", Color3.fromRGB(51, 65, 85), UDim2.new(0, 30, 0, 26), UDim2.new(1, -64, 0, 2))
-local btnClose = makeBtn(topBar, "X", Color3.fromRGB(185, 28, 28), UDim2.new(0, 30, 0, 26), UDim2.new(1, -30, 0, 2))
+	ui.btnMin = makeBtn(ui.topBar, "_", Color3.fromRGB(51, 65, 85), UDim2.new(0, 30, 0, 26), UDim2.new(1, -64, 0, 2))
+	ui.btnClose = makeBtn(ui.topBar, "X", Color3.fromRGB(185, 28, 28), UDim2.new(0, 30, 0, 26), UDim2.new(1, -30, 0, 2))
+end
 
 statusLbl = Instance.new("TextLabel")
-statusLbl.Text = "NO-TOUCH v4 sẵn sàng | %: -- | Roll: 0 | Chuyển: 0"
+statusLbl.Text = "v5 sẵn sàng (Touch riêng Collection) | Roll: 0 | Chuyển: 0"
 statusLbl.Size = UDim2.new(1, -14, 0, 32)
 statusLbl.Position = UDim2.new(0, 7, 0, 38)
 statusLbl.BackgroundColor3 = Color3.fromRGB(30, 41, 59)
@@ -2611,117 +2893,155 @@ statusLbl.TextWrapped = true
 statusLbl.Parent = mainFrame
 addCorner(statusLbl, 6)
 
-local tabBar = Instance.new("Frame")
-tabBar.Size = UDim2.new(1, -14, 0, 28)
-tabBar.Position = UDim2.new(0, 7, 0, 75)
-tabBar.BackgroundTransparency = 1
-tabBar.Parent = mainFrame
+do
+	local tabBar = Instance.new("Frame")
+	tabBar.Size = UDim2.new(1, -14, 0, 28)
+	tabBar.Position = UDim2.new(0, 7, 0, 75)
+	tabBar.BackgroundTransparency = 1
+	tabBar.Parent = mainFrame
 
-local tabRun = makeBtn(tabBar, "CHẠY", Color3.fromRGB(2, 132, 199), UDim2.new(0.24, 0, 1, 0), UDim2.new(0, 0, 0, 0))
-local tabTrf = makeBtn(tabBar, "CHUYỂN", Color3.fromRGB(51, 65, 85), UDim2.new(0.24, 0, 1, 0), UDim2.new(0.253, 0, 0, 0))
-local tabCfg = makeBtn(tabBar, "CÀI ĐẶT", Color3.fromRGB(51, 65, 85), UDim2.new(0.24, 0, 1, 0), UDim2.new(0.506, 0, 0, 0))
-local tabLog = makeBtn(tabBar, "LOG", Color3.fromRGB(51, 65, 85), UDim2.new(0.24, 0, 1, 0), UDim2.new(0.76, 0, 0, 0))
+	ui.tabRun = makeBtn(tabBar, "CHẠY", Color3.fromRGB(2, 132, 199), UDim2.new(0.24, 0, 1, 0), UDim2.new(0, 0, 0, 0))
+	ui.tabTrf = makeBtn(tabBar, "CHUYỂN", Color3.fromRGB(51, 65, 85), UDim2.new(0.24, 0, 1, 0), UDim2.new(0.253, 0, 0, 0))
+	ui.tabCfg = makeBtn(tabBar, "CÀI ĐẶT", Color3.fromRGB(51, 65, 85), UDim2.new(0.24, 0, 1, 0), UDim2.new(0.506, 0, 0, 0))
+	ui.tabLog = makeBtn(tabBar, "LOG", Color3.fromRGB(51, 65, 85), UDim2.new(0.24, 0, 1, 0), UDim2.new(0.76, 0, 0, 0))
 
-local contentFrame = Instance.new("Frame")
-contentFrame.Size = UDim2.new(1, -14, 1, -114)
-contentFrame.Position = UDim2.new(0, 7, 0, 108)
-contentFrame.BackgroundTransparency = 1
-contentFrame.Parent = mainFrame
+	local contentFrame = Instance.new("Frame")
+	contentFrame.Size = UDim2.new(1, -14, 1, -114)
+	contentFrame.Position = UDim2.new(0, 7, 0, 108)
+	contentFrame.BackgroundTransparency = 1
+	contentFrame.Parent = mainFrame
 
-local pageRun = Instance.new("Frame")
-pageRun.Size = UDim2.new(1, 0, 1, 0)
-pageRun.BackgroundTransparency = 1
-pageRun.Parent = contentFrame
+	ui.pageRun = Instance.new("Frame")
+	ui.pageRun.Size = UDim2.new(1, 0, 1, 0)
+	ui.pageRun.BackgroundTransparency = 1
+	ui.pageRun.Parent = contentFrame
 
-local btnToggleRun = makeBtn(pageRun, "BẮT ĐẦU QUAY", Color3.fromRGB(21, 128, 61), UDim2.new(1, 0, 0, 34), UDim2.new(0, 0, 0, 0))
-btnToggleRun.TextSize = 13
+	ui.btnToggleRun = makeBtn(ui.pageRun, "BẮT ĐẦU QUAY", Color3.fromRGB(21, 128, 61), UDim2.new(1, 0, 0, 34), UDim2.new(0, 0, 0, 0))
+	ui.btnToggleRun.TextSize = 13
 
-local btnTestRead = makeBtn(pageRun, "ĐỌC THỬ", Color3.fromRGB(109, 40, 217), UDim2.new(0.32, 0, 0, 26), UDim2.new(0, 0, 0, 38))
-local btnTestSwitch = makeBtn(pageRun, "THỬ SLOT #1", Color3.fromRGB(67, 56, 202), UDim2.new(0.32, 0, 0, 26), UDim2.new(0.34, 0, 0, 38))
-local btnTestFilter = makeBtn(pageRun, "THỬ LỌC", Color3.fromRGB(180, 83, 9), UDim2.new(0.32, 0, 0, 26), UDim2.new(0.68, 0, 0, 38))
+	ui.btnTestRead = makeBtn(ui.pageRun, "ĐỌC THỬ", Color3.fromRGB(109, 40, 217), UDim2.new(0.32, 0, 0, 26), UDim2.new(0, 0, 0, 38))
+	ui.btnTestSwitch = makeBtn(ui.pageRun, "THỬ SLOT #1", Color3.fromRGB(67, 56, 202), UDim2.new(0.32, 0, 0, 26), UDim2.new(0.34, 0, 0, 38))
+	ui.btnTestFilter = makeBtn(ui.pageRun, "THỬ LỌC", Color3.fromRGB(180, 83, 9), UDim2.new(0.32, 0, 0, 26), UDim2.new(0.68, 0, 0, 38))
 
-local btnCheckApi = makeBtn(pageRun, "Test NO-TOUCH", Color3.fromRGB(14, 116, 144), UDim2.new(0.48, 0, 0, 26), UDim2.new(0, 0, 0, 68))
-local btnAutoSwitch = makeBtn(pageRun, "Đổi Slot #1: BẬT", Color3.fromRGB(124, 58, 237), UDim2.new(0.48, 0, 0, 26), UDim2.new(0.52, 0, 0, 68))
+	ui.btnCheckApi = makeBtn(ui.pageRun, "Check API", Color3.fromRGB(14, 116, 144), UDim2.new(0.48, 0, 0, 26), UDim2.new(0, 0, 0, 68))
+	ui.btnAutoSwitch = makeBtn(ui.pageRun, "Đổi Slot #1: BẬT", Color3.fromRGB(124, 58, 237), UDim2.new(0.48, 0, 0, 26), UDim2.new(0.52, 0, 0, 68))
 
-local btnAutoTele = makeBtn(pageRun, "Tự tele bệ Stat: TẮT", Color3.fromRGB(71, 85, 105), UDim2.new(1, 0, 0, 25), UDim2.new(0, 0, 0, 98))
-local btnAutoFilter = makeBtn(pageRun, "Lọc đầu tiên (>=100%): BẬT", Color3.fromRGB(15, 118, 110), UDim2.new(1, 0, 0, 25), UDim2.new(0, 0, 0, 126))
+	ui.btnAutoTele = makeBtn(ui.pageRun, "Tự tele bệ Stat: TẮT", Color3.fromRGB(71, 85, 105), UDim2.new(1, 0, 0, 25), UDim2.new(0, 0, 0, 98))
+	ui.btnAutoFilter = makeBtn(ui.pageRun, "Lọc đầu tiên (>=100%): BẬT", Color3.fromRGB(15, 118, 110), UDim2.new(1, 0, 0, 25), UDim2.new(0, 0, 0, 126))
 
-local lblLines = Instance.new("TextLabel")
-lblLines.Text = "Phân biệt dòng săn SSS:"
-lblLines.Size = UDim2.new(1, 0, 0, 16)
-lblLines.Position = UDim2.new(0, 0, 0, 154)
-lblLines.BackgroundTransparency = 1
-lblLines.TextColor3 = Color3.fromRGB(147, 197, 253)
-lblLines.Font = Enum.Font.GothamBold
-lblLines.TextSize = 11
-lblLines.TextXAlignment = Enum.TextXAlignment.Left
-lblLines.Parent = pageRun
+	local lblLines = Instance.new("TextLabel")
+	lblLines.Text = "Phân biệt dòng săn SSS:"
+	lblLines.Size = UDim2.new(1, 0, 0, 16)
+	lblLines.Position = UDim2.new(0, 0, 0, 154)
+	lblLines.BackgroundTransparency = 1
+	lblLines.TextColor3 = Color3.fromRGB(147, 197, 253)
+	lblLines.Font = Enum.Font.GothamBold
+	lblLines.TextSize = 11
+	lblLines.TextXAlignment = Enum.TextXAlignment.Left
+	lblLines.Parent = ui.pageRun
 
-local btnDmg = makeBtn(pageRun, "DMG: BẬT", Color3.fromRGB(4, 120, 87), UDim2.new(0.32, 0, 0, 26), UDim2.new(0, 0, 0, 172))
-local btnSpa = makeBtn(pageRun, "SPA: BẬT", Color3.fromRGB(4, 120, 87), UDim2.new(0.32, 0, 0, 26), UDim2.new(0.34, 0, 0, 172))
-local btnRng = makeBtn(pageRun, "RNG: BẬT", Color3.fromRGB(4, 120, 87), UDim2.new(0.32, 0, 0, 26), UDim2.new(0.68, 0, 0, 172))
+	ui.btnDmg = makeBtn(ui.pageRun, "DMG: BẬT", Color3.fromRGB(4, 120, 87), UDim2.new(0.32, 0, 0, 26), UDim2.new(0, 0, 0, 172))
+	ui.btnSpa = makeBtn(ui.pageRun, "SPA: BẬT", Color3.fromRGB(4, 120, 87), UDim2.new(0.32, 0, 0, 26), UDim2.new(0.34, 0, 0, 172))
+	ui.btnRng = makeBtn(ui.pageRun, "RNG: BẬT", Color3.fromRGB(4, 120, 87), UDim2.new(0.32, 0, 0, 26), UDim2.new(0.68, 0, 0, 172))
 
-local pageTrf = Instance.new("Frame")
-pageTrf.Size = UDim2.new(1, 0, 1, 0)
-pageTrf.BackgroundTransparency = 1
-pageTrf.Visible = false
-pageTrf.Parent = contentFrame
+	ui.pageTrf = Instance.new("Frame")
+	ui.pageTrf.Size = UDim2.new(1, 0, 1, 0)
+	ui.pageTrf.BackgroundTransparency = 1
+	ui.pageTrf.Visible = false
+	ui.pageTrf.Parent = contentFrame
 
-local btnToggleTransfer = makeBtn(pageTrf, "BẮT ĐẦU CHUYỂN STAT", Color3.fromRGB(217, 119, 6), UDim2.new(1, 0, 0, 32), UDim2.new(0, 0, 0, 0))
-btnToggleTransfer.TextSize = 12
+	ui.btnToggleTransfer = makeBtn(ui.pageTrf, "BẮT ĐẦU CHUYỂN STAT", Color3.fromRGB(217, 119, 6), UDim2.new(1, 0, 0, 32), UDim2.new(0, 0, 0, 0))
+	ui.btnToggleTransfer.TextSize = 12
 
-local btnStepTransfer = makeBtn(pageTrf, "CHẠY 1 BƯỚC", Color3.fromRGB(37, 99, 235), UDim2.new(0.48, 0, 0, 26), UDim2.new(0, 0, 0, 36))
-local btnTradeToggle = makeBtn(pageTrf, "Tradeable: BẬT", Color3.fromRGB(15, 118, 110), UDim2.new(0.48, 0, 0, 26), UDim2.new(0.52, 0, 0, 36))
+	ui.btnStepTransfer = makeBtn(ui.pageTrf, "CHẠY 1 BƯỚC", Color3.fromRGB(37, 99, 235), UDim2.new(0.48, 0, 0, 26), UDim2.new(0, 0, 0, 36))
+	ui.btnTradeToggle = makeBtn(ui.pageTrf, "Tradeable: BẬT", Color3.fromRGB(15, 118, 110), UDim2.new(0.48, 0, 0, 26), UDim2.new(0.52, 0, 0, 36))
 
-local lblPhases = Instance.new("TextLabel")
-lblPhases.Text = "Lọc Pha Filters (đảo 3 ô SSS):"
-lblPhases.Size = UDim2.new(1, 0, 0, 18)
-lblPhases.Position = UDim2.new(0, 0, 0, 66)
-lblPhases.BackgroundTransparency = 1
-lblPhases.TextColor3 = Color3.fromRGB(147, 197, 253)
-lblPhases.Font = Enum.Font.GothamBold
-lblPhases.TextSize = 11
-lblPhases.TextXAlignment = Enum.TextXAlignment.Left
-lblPhases.Parent = pageTrf
+	local lblPhases = Instance.new("TextLabel")
+	lblPhases.Text = "Lọc Pha Filters (đảo 3 ô SSS):"
+	lblPhases.Size = UDim2.new(1, 0, 0, 18)
+	lblPhases.Position = UDim2.new(0, 0, 0, 66)
+	lblPhases.BackgroundTransparency = 1
+	lblPhases.TextColor3 = Color3.fromRGB(147, 197, 253)
+	lblPhases.Font = Enum.Font.GothamBold
+	lblPhases.TextSize = 11
+	lblPhases.TextXAlignment = Enum.TextXAlignment.Left
+	lblPhases.Parent = ui.pageTrf
 
-local btnPhase1 = makeBtn(pageTrf, "PHA 1: TẮT 3", Color3.fromRGB(71, 85, 105), UDim2.new(0.32, 0, 0, 26), UDim2.new(0, 0, 0, 86))
-local btnPhase2 = makeBtn(pageTrf, "PHA 2: RNG", Color3.fromRGB(71, 85, 105), UDim2.new(0.32, 0, 0, 26), UDim2.new(0.34, 0, 0, 86))
-local btnPhase3 = makeBtn(pageTrf, "PHA 3: SPD", Color3.fromRGB(71, 85, 105), UDim2.new(0.32, 0, 0, 26), UDim2.new(0.68, 0, 0, 86))
-btnPhase1.TextSize = 10
-btnPhase2.TextSize = 10
-btnPhase3.TextSize = 10
+	ui.btnPhase1 = makeBtn(ui.pageTrf, "PHA 1: TẮT 3", Color3.fromRGB(71, 85, 105), UDim2.new(0.32, 0, 0, 26), UDim2.new(0, 0, 0, 86))
+	ui.btnPhase2 = makeBtn(ui.pageTrf, "PHA 2: RNG", Color3.fromRGB(71, 85, 105), UDim2.new(0.32, 0, 0, 26), UDim2.new(0.34, 0, 0, 86))
+	ui.btnPhase3 = makeBtn(ui.pageTrf, "PHA 3: SPD", Color3.fromRGB(71, 85, 105), UDim2.new(0.32, 0, 0, 26), UDim2.new(0.68, 0, 0, 86))
+	ui.btnPhase1.TextSize = 10
+	ui.btnPhase2.TextSize = 10
+	ui.btnPhase3.TextSize = 10
 
-local lblTrfRows = Instance.new("TextLabel")
-lblTrfRows.Text = "Dòng SSS cần chuyển (Sacrifice -> Keep):"
-lblTrfRows.Size = UDim2.new(1, 0, 0, 18)
-lblTrfRows.Position = UDim2.new(0, 0, 0, 118)
-lblTrfRows.BackgroundTransparency = 1
-lblTrfRows.TextColor3 = Color3.fromRGB(253, 224, 71)
-lblTrfRows.Font = Enum.Font.GothamBold
-lblTrfRows.TextSize = 11
-lblTrfRows.TextXAlignment = Enum.TextXAlignment.Left
-lblTrfRows.Parent = pageTrf
+	local lblTrfRows = Instance.new("TextLabel")
+	lblTrfRows.Text = "Dòng SSS cần chuyển (Sacrifice -> Keep):"
+	lblTrfRows.Size = UDim2.new(1, 0, 0, 18)
+	lblTrfRows.Position = UDim2.new(0, 0, 0, 118)
+	lblTrfRows.BackgroundTransparency = 1
+	lblTrfRows.TextColor3 = Color3.fromRGB(253, 224, 71)
+	lblTrfRows.Font = Enum.Font.GothamBold
+	lblTrfRows.TextSize = 11
+	lblTrfRows.TextXAlignment = Enum.TextXAlignment.Left
+	lblTrfRows.Parent = ui.pageTrf
 
-local btnTrfDmg = makeBtn(pageTrf, "DMG: BẬT", Color3.fromRGB(4, 120, 87), UDim2.new(0.32, 0, 0, 26), UDim2.new(0, 0, 0, 138))
-local btnTrfSpa = makeBtn(pageTrf, "SPA: BẬT", Color3.fromRGB(4, 120, 87), UDim2.new(0.32, 0, 0, 26), UDim2.new(0.34, 0, 0, 138))
-local btnTrfRng = makeBtn(pageTrf, "RNG: BẬT", Color3.fromRGB(4, 120, 87), UDim2.new(0.32, 0, 0, 26), UDim2.new(0.68, 0, 0, 138))
+	ui.btnTrfDmg = makeBtn(ui.pageTrf, "DMG: BẬT", Color3.fromRGB(4, 120, 87), UDim2.new(0.32, 0, 0, 26), UDim2.new(0, 0, 0, 138))
+	ui.btnTrfSpa = makeBtn(ui.pageTrf, "SPA: BẬT", Color3.fromRGB(4, 120, 87), UDim2.new(0.32, 0, 0, 26), UDim2.new(0.34, 0, 0, 138))
+	ui.btnTrfRng = makeBtn(ui.pageTrf, "RNG: BẬT", Color3.fromRGB(4, 120, 87), UDim2.new(0.32, 0, 0, 26), UDim2.new(0.68, 0, 0, 138))
 
-local btnTestSelect = makeBtn(pageTrf, "TEST SELECT", Color3.fromRGB(21, 128, 61), UDim2.new(0.48, 0, 0, 24), UDim2.new(0, 0, 0, 170))
-local btnTelePadManual = makeBtn(pageTrf, "TELE BỆ STAT", Color3.fromRGB(51, 65, 85), UDim2.new(0.48, 0, 0, 24), UDim2.new(0.52, 0, 0, 170))
-btnTestSelect.TextSize = 11
-btnTelePadManual.TextSize = 11
+	ui.btnTestSelect = makeBtn(ui.pageTrf, "TEST SELECT", Color3.fromRGB(21, 128, 61), UDim2.new(0.32, 0, 0, 24), UDim2.new(0, 0, 0, 170))
+	ui.btnTouchToggle = makeBtn(ui.pageTrf, "Touch: BẬT", Color3.fromRGB(124, 58, 237), UDim2.new(0.32, 0, 0, 24), UDim2.new(0.34, 0, 0, 170))
+	ui.btnTelePadManual = makeBtn(ui.pageTrf, "TELE BỆ", Color3.fromRGB(51, 65, 85), UDim2.new(0.32, 0, 0, 24), UDim2.new(0.68, 0, 0, 170))
+	ui.btnTestSelect.TextSize = 10
+	ui.btnTouchToggle.TextSize = 10
+	ui.btnTelePadManual.TextSize = 10
 
-local pageCfg = Instance.new("ScrollingFrame")
-pageCfg.Size = UDim2.new(1, 0, 1, 0)
-pageCfg.CanvasSize = UDim2.new(0, 0, 0, 225)
-pageCfg.ScrollBarThickness = 3
-pageCfg.BackgroundTransparency = 1
-pageCfg.Visible = false
-pageCfg.Parent = contentFrame
+	ui.pageCfg = Instance.new("ScrollingFrame")
+	ui.pageCfg.Size = UDim2.new(1, 0, 1, 0)
+	ui.pageCfg.CanvasSize = UDim2.new(0, 0, 0, 225)
+	ui.pageCfg.ScrollBarThickness = 3
+	ui.pageCfg.BackgroundTransparency = 1
+	ui.pageCfg.Visible = false
+	ui.pageCfg.Parent = contentFrame
+
+	ui.pageLog = Instance.new("Frame")
+	ui.pageLog.Size = UDim2.new(1, 0, 1, 0)
+	ui.pageLog.BackgroundTransparency = 1
+	ui.pageLog.Visible = false
+	ui.pageLog.Parent = contentFrame
+
+	ui.btnScanUI = makeBtn(ui.pageLog, "QUÉT UI", Color3.fromRGB(180, 83, 9), UDim2.new(0.32, 0, 0, 28), UDim2.new(0, 0, 0, 0))
+	ui.btnCopyLog = makeBtn(ui.pageLog, "COPY LOG", Color3.fromRGB(29, 78, 216), UDim2.new(0.32, 0, 0, 28), UDim2.new(0.34, 0, 0, 0))
+	ui.btnClearLog = makeBtn(ui.pageLog, "XÓA LOG", Color3.fromRGB(153, 27, 27), UDim2.new(0.32, 0, 0, 28), UDim2.new(0.68, 0, 0, 0))
+
+	local logScroll = Instance.new("ScrollingFrame")
+	logScroll.Size = UDim2.new(1, 0, 1, -34)
+	logScroll.Position = UDim2.new(0, 0, 0, 34)
+	logScroll.BackgroundColor3 = Color3.fromRGB(15, 23, 42)
+	logScroll.ScrollBarThickness = 5
+	logScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	logScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+	logScroll.Parent = ui.pageLog
+	addCorner(logScroll, 6)
+
+	logLbl = Instance.new("TextLabel")
+	logLbl.Text = "Sẵn sàng (v5: NO-TOUCH + Touch riêng cho Slot #1 / Select)."
+	logLbl.Size = UDim2.new(1, -10, 0, 0)
+	logLbl.Position = UDim2.new(0, 5, 0, 5)
+	logLbl.AutomaticSize = Enum.AutomaticSize.Y
+	logLbl.BackgroundTransparency = 1
+	logLbl.TextColor3 = Color3.fromRGB(226, 232, 240)
+	logLbl.Font = Enum.Font.Code
+	logLbl.TextSize = 11
+	logLbl.TextWrapped = true
+	logLbl.TextXAlignment = Enum.TextXAlignment.Left
+	logLbl.TextYAlignment = Enum.TextYAlignment.Top
+	logLbl.Parent = logScroll
+end
 
 local function refreshAutoFilterBtn()
-	btnAutoFilter.Text = "Lọc đầu tiên (>=" .. tostring(cfg.minPercent) .. "%): " .. (cfg.autoFilter and "BẬT" or "TẮT")
-	btnAutoFilter.BackgroundColor3 = cfg.autoFilter and Color3.fromRGB(15, 118, 110) or Color3.fromRGB(71, 85, 105)
+	ui.btnAutoFilter.Text = "Lọc đầu tiên (>=" .. tostring(cfg.minPercent) .. "%): " .. (cfg.autoFilter and "BẬT" or "TẮT")
+	ui.btnAutoFilter.BackgroundColor3 = cfg.autoFilter and Color3.fromRGB(15, 118, 110) or Color3.fromRGB(71, 85, 105)
 end
 
 local function addStepperRow(yPos, labelText, getVal, onDelta)
@@ -2729,7 +3049,7 @@ local function addStepperRow(yPos, labelText, getVal, onDelta)
 	row.Size = UDim2.new(1, -6, 0, 32)
 	row.Position = UDim2.new(0, 0, 0, yPos)
 	row.BackgroundTransparency = 1
-	row.Parent = pageCfg
+	row.Parent = ui.pageCfg
 
 	local lbl = Instance.new("TextLabel")
 	lbl.Text = labelText
@@ -2786,40 +3106,6 @@ addStepperRow(180, "Số bước chuyển max:", function() return cfg.transferM
 	cfg.transferMaxCycles = math.max(9, cfg.transferMaxCycles + d * 9)
 end)
 
-local pageLog = Instance.new("Frame")
-pageLog.Size = UDim2.new(1, 0, 1, 0)
-pageLog.BackgroundTransparency = 1
-pageLog.Visible = false
-pageLog.Parent = contentFrame
-
-local btnScanUI = makeBtn(pageLog, "QUÉT UI", Color3.fromRGB(180, 83, 9), UDim2.new(0.32, 0, 0, 28), UDim2.new(0, 0, 0, 0))
-local btnCopyLog = makeBtn(pageLog, "COPY LOG", Color3.fromRGB(29, 78, 216), UDim2.new(0.32, 0, 0, 28), UDim2.new(0.34, 0, 0, 0))
-local btnClearLog = makeBtn(pageLog, "XÓA LOG", Color3.fromRGB(153, 27, 27), UDim2.new(0.32, 0, 0, 28), UDim2.new(0.68, 0, 0, 0))
-
-local logScroll = Instance.new("ScrollingFrame")
-logScroll.Size = UDim2.new(1, 0, 1, -34)
-logScroll.Position = UDim2.new(0, 0, 0, 34)
-logScroll.BackgroundColor3 = Color3.fromRGB(15, 23, 42)
-logScroll.ScrollBarThickness = 5
-logScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
-logScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
-logScroll.Parent = pageLog
-addCorner(logScroll, 6)
-
-logLbl = Instance.new("TextLabel")
-logLbl.Text = "Sẵn sàng (NO-TOUCH v4: ưu tiên bấm thẳng Select + nút TEST SELECT)."
-logLbl.Size = UDim2.new(1, -10, 0, 0)
-logLbl.Position = UDim2.new(0, 5, 0, 5)
-logLbl.AutomaticSize = Enum.AutomaticSize.Y
-logLbl.BackgroundTransparency = 1
-logLbl.TextColor3 = Color3.fromRGB(226, 232, 240)
-logLbl.Font = Enum.Font.Code
-logLbl.TextSize = 11
-logLbl.TextWrapped = true
-logLbl.TextXAlignment = Enum.TextXAlignment.Left
-logLbl.TextYAlignment = Enum.TextYAlignment.Top
-logLbl.Parent = logScroll
-
 local function clampPosition(target, xOff, yOff)
 	local cam = workspace.CurrentCamera
 	local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
@@ -2859,7 +3145,7 @@ local function makeDraggable(handle, target, onTap)
 	end))
 end
 
-makeDraggable(topBar, mainFrame)
+makeDraggable(ui.topBar, mainFrame)
 makeDraggable(fabBtn, fabBtn, function()
 	isCollapsed = false
 	fabBtn.Visible = false
@@ -2867,14 +3153,14 @@ makeDraggable(fabBtn, fabBtn, function()
 end)
 
 local function switchTab(name)
-	pageRun.Visible = (name == "RUN")
-	pageTrf.Visible = (name == "TRF")
-	pageCfg.Visible = (name == "CFG")
-	pageLog.Visible = (name == "LOG")
-	tabRun.BackgroundColor3 = (name == "RUN") and Color3.fromRGB(2, 132, 199) or Color3.fromRGB(51, 65, 85)
-	tabTrf.BackgroundColor3 = (name == "TRF") and Color3.fromRGB(2, 132, 199) or Color3.fromRGB(51, 65, 85)
-	tabCfg.BackgroundColor3 = (name == "CFG") and Color3.fromRGB(2, 132, 199) or Color3.fromRGB(51, 65, 85)
-	tabLog.BackgroundColor3 = (name == "LOG") and Color3.fromRGB(2, 132, 199) or Color3.fromRGB(51, 65, 85)
+	ui.pageRun.Visible = (name == "RUN")
+	ui.pageTrf.Visible = (name == "TRF")
+	ui.pageCfg.Visible = (name == "CFG")
+	ui.pageLog.Visible = (name == "LOG")
+	ui.tabRun.BackgroundColor3 = (name == "RUN") and Color3.fromRGB(2, 132, 199) or Color3.fromRGB(51, 65, 85)
+	ui.tabTrf.BackgroundColor3 = (name == "TRF") and Color3.fromRGB(2, 132, 199) or Color3.fromRGB(51, 65, 85)
+	ui.tabCfg.BackgroundColor3 = (name == "CFG") and Color3.fromRGB(2, 132, 199) or Color3.fromRGB(51, 65, 85)
+	ui.tabLog.BackgroundColor3 = (name == "LOG") and Color3.fromRGB(2, 132, 199) or Color3.fromRGB(51, 65, 85)
 end
 
 local function cleanup()
@@ -2884,97 +3170,107 @@ local function cleanup()
 		pcall(function() conn:Disconnect() end)
 	end
 	table.clear(cleanupConns)
+	safeDestroyExisting(uiParent, "ACX_TouchDot")
 	if screenGui and screenGui.Parent then
 		pcall(function() screenGui:Destroy() end)
 	end
 end
 _G.ACX_AutoStatReroll_Cleanup = cleanup
 
-tabRun.MouseButton1Click:Connect(function() switchTab("RUN") end)
-tabTrf.MouseButton1Click:Connect(function() switchTab("TRF") end)
-tabCfg.MouseButton1Click:Connect(function() switchTab("CFG") end)
-tabLog.MouseButton1Click:Connect(function() switchTab("LOG") end)
+ui.tabRun.MouseButton1Click:Connect(function() switchTab("RUN") end)
+ui.tabTrf.MouseButton1Click:Connect(function() switchTab("TRF") end)
+ui.tabCfg.MouseButton1Click:Connect(function() switchTab("CFG") end)
+ui.tabLog.MouseButton1Click:Connect(function() switchTab("LOG") end)
 
-btnMin.MouseButton1Click:Connect(function()
+ui.btnMin.MouseButton1Click:Connect(function()
 	isCollapsed = true
 	mainFrame.Visible = false
 	fabBtn.Visible = true
 end)
 
-btnClose.MouseButton1Click:Connect(cleanup)
+ui.btnClose.MouseButton1Click:Connect(cleanup)
 
-btnCheckApi.MouseButton1Click:Connect(function()
+ui.btnCheckApi.MouseButton1Click:Connect(function()
 	local hasGC = (type(getconnections) == "function")
 	local hasFS = (type(firesignal) == "function")
 	local hasCB = (type(setclipboard) == "function")
+	local hasVim = (Touch.getVim() ~= nil)
+	local tDet = Touch.detected and (Touch.detected.mode .. (Touch.detected.alt and "+alt" or "")) or "?"
 	local msg = string.format(
-		"API | GC:%s | FS:%s | CB:%s | Toggle:%s | Select:%s | Slot:%s",
+		"API | GC:%s | FS:%s | VIM:%s | CB:%s | Touch:%s | Slot1st:%s",
 		hasGC and "OK" or "X",
 		hasFS and "OK" or "X",
+		hasVim and "OK" or "X",
 		hasCB and "OK" or "X",
-		tostring(detectedToggleEvent or "?"),
-		tostring(detectedSelectEvent or "?"),
-		tostring(SLOT_EVENTS[slotEventIdx] or "Activated")
+		tDet,
+		tostring(Touch.needSlotFirst)
 	)
 	addLog(msg)
-	setStatus((hasGC or hasFS) and "Executor hỗ trợ NO-TOUCH!" or "Thiếu API getconnections/firesignal!")
+	setStatus((hasVim or hasGC or hasFS) and ("VIM:" .. (hasVim and "OK" or "X") .. " | GC:" .. (hasGC and "OK" or "X")) or "Thiếu API!")
 end)
 
-btnAutoSwitch.MouseButton1Click:Connect(function()
+ui.btnAutoSwitch.MouseButton1Click:Connect(function()
 	cfg.autoSwitch = not cfg.autoSwitch
-	btnAutoSwitch.Text = "Đổi Slot #1: " .. (cfg.autoSwitch and "BẬT" or "TẮT")
-	btnAutoSwitch.BackgroundColor3 = cfg.autoSwitch and Color3.fromRGB(124, 58, 237) or Color3.fromRGB(71, 85, 105)
+	ui.btnAutoSwitch.Text = "Đổi Slot #1: " .. (cfg.autoSwitch and "BẬT" or "TẮT")
+	ui.btnAutoSwitch.BackgroundColor3 = cfg.autoSwitch and Color3.fromRGB(124, 58, 237) or Color3.fromRGB(71, 85, 105)
 end)
 
-btnAutoTele.MouseButton1Click:Connect(function()
+ui.btnAutoTele.MouseButton1Click:Connect(function()
 	cfg.autoTeleport = not cfg.autoTeleport
-	btnAutoTele.Text = "Tự tele bệ Stat: " .. (cfg.autoTeleport and "BẬT" or "TẮT")
-	btnAutoTele.BackgroundColor3 = cfg.autoTeleport and Color3.fromRGB(3, 105, 161) or Color3.fromRGB(71, 85, 105)
+	ui.btnAutoTele.Text = "Tự tele bệ Stat: " .. (cfg.autoTeleport and "BẬT" or "TẮT")
+	ui.btnAutoTele.BackgroundColor3 = cfg.autoTeleport and Color3.fromRGB(3, 105, 161) or Color3.fromRGB(71, 85, 105)
 	addLog("Tự tele bệ Stat: " .. (cfg.autoTeleport and "BẬT" or "TẮT"))
 end)
 
-btnAutoFilter.MouseButton1Click:Connect(function()
+ui.btnAutoFilter.MouseButton1Click:Connect(function()
 	cfg.autoFilter = not cfg.autoFilter
 	refreshAutoFilterBtn()
 	addLog("Lọc đầu tiên: " .. (cfg.autoFilter and "BẬT" or "TẮT"))
 end)
 
-btnTradeToggle.MouseButton1Click:Connect(function()
+ui.btnTradeToggle.MouseButton1Click:Connect(function()
 	cfg.requireTradeable = not cfg.requireTradeable
-	btnTradeToggle.Text = "Tradeable: " .. (cfg.requireTradeable and "BẬT" or "TẮT")
-	btnTradeToggle.BackgroundColor3 = cfg.requireTradeable and Color3.fromRGB(15, 118, 110) or Color3.fromRGB(71, 85, 105)
+	ui.btnTradeToggle.Text = "Tradeable: " .. (cfg.requireTradeable and "BẬT" or "TẮT")
+	ui.btnTradeToggle.BackgroundColor3 = cfg.requireTradeable and Color3.fromRGB(15, 118, 110) or Color3.fromRGB(71, 85, 105)
 	addLog("Lọc Tradeable: " .. (cfg.requireTradeable and "BẬT" or "TẮT"))
 end)
 
-local function refreshTargetBtns()
-	btnDmg.Text = "DMG: " .. (cfg.targetDmg and "BẬT" or "TẮT")
-	btnDmg.BackgroundColor3 = cfg.targetDmg and Color3.fromRGB(4, 120, 87) or Color3.fromRGB(71, 85, 105)
-	btnSpa.Text = "SPA: " .. (cfg.targetSpa and "BẬT" or "TẮT")
-	btnSpa.BackgroundColor3 = cfg.targetSpa and Color3.fromRGB(4, 120, 87) or Color3.fromRGB(71, 85, 105)
-	btnRng.Text = "RNG: " .. (cfg.targetRng and "BẬT" or "TẮT")
-	btnRng.BackgroundColor3 = cfg.targetRng and Color3.fromRGB(4, 120, 87) or Color3.fromRGB(71, 85, 105)
+ui.btnTouchToggle.MouseButton1Click:Connect(function()
+	cfg.touchForSelect = not cfg.touchForSelect
+	ui.btnTouchToggle.Text = "Touch: " .. (cfg.touchForSelect and "BẬT" or "TẮT")
+	ui.btnTouchToggle.BackgroundColor3 = cfg.touchForSelect and Color3.fromRGB(124, 58, 237) or Color3.fromRGB(71, 85, 105)
+	addLog("Touch riêng Collection (Slot #1 & Select): " .. (cfg.touchForSelect and "BẬT" or "TẮT"))
+end)
 
-	btnTrfDmg.Text = "DMG: " .. (cfg.transferDmg and "BẬT" or "TẮT")
-	btnTrfDmg.BackgroundColor3 = cfg.transferDmg and Color3.fromRGB(4, 120, 87) or Color3.fromRGB(71, 85, 105)
-	btnTrfSpa.Text = "SPA: " .. (cfg.transferSpa and "BẬT" or "TẮT")
-	btnTrfSpa.BackgroundColor3 = cfg.transferSpa and Color3.fromRGB(4, 120, 87) or Color3.fromRGB(71, 85, 105)
-	btnTrfRng.Text = "RNG: " .. (cfg.transferRng and "BẬT" or "TẮT")
-	btnTrfRng.BackgroundColor3 = cfg.transferRng and Color3.fromRGB(4, 120, 87) or Color3.fromRGB(71, 85, 105)
+local function refreshTargetBtns()
+	ui.btnDmg.Text = "DMG: " .. (cfg.targetDmg and "BẬT" or "TẮT")
+	ui.btnDmg.BackgroundColor3 = cfg.targetDmg and Color3.fromRGB(4, 120, 87) or Color3.fromRGB(71, 85, 105)
+	ui.btnSpa.Text = "SPA: " .. (cfg.targetSpa and "BẬT" or "TẮT")
+	ui.btnSpa.BackgroundColor3 = cfg.targetSpa and Color3.fromRGB(4, 120, 87) or Color3.fromRGB(71, 85, 105)
+	ui.btnRng.Text = "RNG: " .. (cfg.targetRng and "BẬT" or "TẮT")
+	ui.btnRng.BackgroundColor3 = cfg.targetRng and Color3.fromRGB(4, 120, 87) or Color3.fromRGB(71, 85, 105)
+
+	ui.btnTrfDmg.Text = "DMG: " .. (cfg.transferDmg and "BẬT" or "TẮT")
+	ui.btnTrfDmg.BackgroundColor3 = cfg.transferDmg and Color3.fromRGB(4, 120, 87) or Color3.fromRGB(71, 85, 105)
+	ui.btnTrfSpa.Text = "SPA: " .. (cfg.transferSpa and "BẬT" or "TẮT")
+	ui.btnTrfSpa.BackgroundColor3 = cfg.transferSpa and Color3.fromRGB(4, 120, 87) or Color3.fromRGB(71, 85, 105)
+	ui.btnTrfRng.Text = "RNG: " .. (cfg.transferRng and "BẬT" or "TẮT")
+	ui.btnTrfRng.BackgroundColor3 = cfg.transferRng and Color3.fromRGB(4, 120, 87) or Color3.fromRGB(71, 85, 105)
 end
 
-btnDmg.MouseButton1Click:Connect(function() cfg.targetDmg = not cfg.targetDmg; refreshTargetBtns() end)
-btnSpa.MouseButton1Click:Connect(function() cfg.targetSpa = not cfg.targetSpa; refreshTargetBtns() end)
-btnRng.MouseButton1Click:Connect(function() cfg.targetRng = not cfg.targetRng; refreshTargetBtns() end)
+ui.btnDmg.MouseButton1Click:Connect(function() cfg.targetDmg = not cfg.targetDmg; refreshTargetBtns() end)
+ui.btnSpa.MouseButton1Click:Connect(function() cfg.targetSpa = not cfg.targetSpa; refreshTargetBtns() end)
+ui.btnRng.MouseButton1Click:Connect(function() cfg.targetRng = not cfg.targetRng; refreshTargetBtns() end)
 
-btnTrfDmg.MouseButton1Click:Connect(function() cfg.transferDmg = not cfg.transferDmg; refreshTargetBtns() end)
-btnTrfSpa.MouseButton1Click:Connect(function() cfg.transferSpa = not cfg.transferSpa; refreshTargetBtns() end)
-btnTrfRng.MouseButton1Click:Connect(function() cfg.transferRng = not cfg.transferRng; refreshTargetBtns() end)
+ui.btnTrfDmg.MouseButton1Click:Connect(function() cfg.transferDmg = not cfg.transferDmg; refreshTargetBtns() end)
+ui.btnTrfSpa.MouseButton1Click:Connect(function() cfg.transferSpa = not cfg.transferSpa; refreshTargetBtns() end)
+ui.btnTrfRng.MouseButton1Click:Connect(function() cfg.transferRng = not cfg.transferRng; refreshTargetBtns() end)
 
-btnPhase1.MouseButton1Click:Connect(function() task.spawn(function() applyFilterPhase(1) end) end)
-btnPhase2.MouseButton1Click:Connect(function() task.spawn(function() applyFilterPhase(2) end) end)
-btnPhase3.MouseButton1Click:Connect(function() task.spawn(function() applyFilterPhase(3) end) end)
+ui.btnPhase1.MouseButton1Click:Connect(function() task.spawn(function() applyFilterPhase(1) end) end)
+ui.btnPhase2.MouseButton1Click:Connect(function() task.spawn(function() applyFilterPhase(2) end) end)
+ui.btnPhase3.MouseButton1Click:Connect(function() task.spawn(function() applyFilterPhase(3) end) end)
 
-btnTestSelect.MouseButton1Click:Connect(function()
+ui.btnTestSelect.MouseButton1Click:Connect(function()
 	task.spawn(function()
 		local cands = collectSelectCandidates(scanVisibleLabels())
 		if #cands == 0 then
@@ -2982,19 +3278,32 @@ btnTestSelect.MouseButton1Click:Connect(function()
 			addLog("TEST SELECT: 0 ứng viên (hãy mở màn Collection trước)")
 			return
 		end
-		setStatus("Đang thử bấm Select (" .. #cands .. " ứng viên)...")
-		local closed, evUsed = clickSelectNoTouch(cands)
+		local label = cfg.touchForSelect and "Touch" or "NO-TOUCH"
+		setStatus("Đang " .. label .. " Select...")
+		local closed, evUsed = clickSelectSmart(cands)
 		if closed then
-			setStatus("Select OK [" .. tostring(evUsed) .. "] -> đã đóng Collection!")
+			local onTrf = waitUntil(function()
+				return isStatTransferScreen(scanVisibleLabels())
+			end, 0.8, 0.2)
+			if onTrf then
+				local st = getTransferSlotState(scanVisibleLabels())
+				if st.keepEmpty and st.sacrificeEmpty then
+					Touch.needSlotFirst = true
+					setStatus("Select đóng nhưng KEEP vẫn trống! (đã bật Touch Slot #1 trước)")
+					addLog("TEST SELECT: đóng Collection nhưng KEEP vẫn trống -> bật needSlotFirst=true [" .. tostring(evUsed) .. "]")
+					return
+				end
+			end
+			setStatus("Select OK [" .. tostring(evUsed) .. "]!")
 			addLog("TEST SELECT thành công [" .. tostring(evUsed) .. "]")
 		else
 			setStatus("Select CHƯA đóng Collection (xem tab LOG)")
-			addLog("TEST SELECT thất bại | cuối cùng thử: " .. tostring(evUsed))
+			addLog("TEST SELECT thất bại | cuối: " .. tostring(evUsed))
 		end
 	end)
 end)
 
-btnTelePadManual.MouseButton1Click:Connect(function()
+ui.btnTelePadManual.MouseButton1Click:Connect(function()
 	task.spawn(function()
 		teleportToStatPad()
 	end)
@@ -3002,8 +3311,8 @@ end)
 
 local function stopLoop(reason)
 	isRunning = false
-	btnToggleRun.Text = "BẮT ĐẦU QUAY"
-	btnToggleRun.BackgroundColor3 = Color3.fromRGB(21, 128, 61)
+	ui.btnToggleRun.Text = "BẮT ĐẦU QUAY"
+	ui.btnToggleRun.BackgroundColor3 = Color3.fromRGB(21, 128, 61)
 	if reason then
 		setStatus(reason)
 		addLog(reason)
@@ -3012,15 +3321,15 @@ end
 
 local function stopTransfer(reason)
 	isTransferRunning = false
-	btnToggleTransfer.Text = "BẮT ĐẦU CHUYỂN STAT"
-	btnToggleTransfer.BackgroundColor3 = Color3.fromRGB(217, 119, 6)
+	ui.btnToggleTransfer.Text = "BẮT ĐẦU CHUYỂN STAT"
+	ui.btnToggleTransfer.BackgroundColor3 = Color3.fromRGB(217, 119, 6)
 	if reason then
 		setStatus(reason)
 		addLog(reason)
 	end
 end
 
-btnStepTransfer.MouseButton1Click:Connect(function()
+ui.btnStepTransfer.MouseButton1Click:Connect(function()
 	task.spawn(function()
 		local ok, info = stepTransferOnce()
 		if ok then
@@ -3033,7 +3342,7 @@ btnStepTransfer.MouseButton1Click:Connect(function()
 	end)
 end)
 
-btnToggleTransfer.MouseButton1Click:Connect(function()
+ui.btnToggleTransfer.MouseButton1Click:Connect(function()
 	if isTransferRunning then
 		stopTransfer("Đã dừng chuyển stat | Chuyển: " .. transferCount)
 		return
@@ -3044,13 +3353,13 @@ btnToggleTransfer.MouseButton1Click:Connect(function()
 	collectionFilteredOnce = false
 	didClearRetry = { KEEP = false, SACRIFICE = false }
 	pickingSide = "KEEP"
-	btnToggleTransfer.Text = "DỪNG CHUYỂN STAT"
-	btnToggleTransfer.BackgroundColor3 = Color3.fromRGB(185, 28, 28)
-	addLog("Bắt đầu Auto Stat Transfer NO-TOUCH v4 (Ưu tiên bấm thẳng Select)")
+	ui.btnToggleTransfer.Text = "DỪNG CHUYỂN STAT"
+	ui.btnToggleTransfer.BackgroundColor3 = Color3.fromRGB(185, 28, 28)
+	addLog("Bắt đầu Auto Stat Transfer v5 (Touch riêng Collection: " .. (cfg.touchForSelect and "BẬT" or "TẮT") .. ")")
 
 	task.spawn(function()
 		local stalls = 0
-		local maxStalls = #SLOT_EVENTS
+		local maxStalls = 5
 		for cycle = 1, cfg.transferMaxCycles do
 			if not isTransferRunning then break end
 			local ok, info = stepTransferOnce()
@@ -3078,12 +3387,12 @@ btnToggleTransfer.MouseButton1Click:Connect(function()
 	end)
 end)
 
-btnClearLog.MouseButton1Click:Connect(function()
+ui.btnClearLog.MouseButton1Click:Connect(function()
 	logEntries = {}
 	logLbl.Text = "Đã xóa log."
 end)
 
-btnCopyLog.MouseButton1Click:Connect(function()
+ui.btnCopyLog.MouseButton1Click:Connect(function()
 	if type(setclipboard) == "function" then
 		setclipboard(table.concat(logEntries, "\n"))
 		setStatus("Đã copy log vào clipboard!")
@@ -3233,7 +3542,8 @@ local function pickFirstSlotInCollection()
 		task.wait(0.20)
 	end
 
-	for attempt, ev in ipairs({ "AUTO", "MouseButton1Click", "DOWN_UP", "InputBegan" }) do
+	local pickModes = cfg.touchForSelect and { "TOUCH_SLOT", "AUTO", "MouseButton1Click" } or { "AUTO", "MouseButton1Click", "DOWN_UP", "InputBegan" }
+	for attempt, ev in ipairs(pickModes) do
 		if hasLoadedUnitOnStatPotential(scanVisibleLabels()) then
 			addLog("Đã vào bảng chỉ số với unit mới.")
 			waitUnitSettleAfterPick()
@@ -3251,7 +3561,11 @@ local function pickFirstSlotInCollection()
 
 		setStatus("Đang chọn Slot #1 (" .. ev .. ")...")
 		addLog("Chọn Slot #1 (" .. curSlots[1].Name .. ") [lần " .. attempt .. " - " .. ev .. "]")
-		if ev == "AUTO" then
+		if ev == "TOUCH_SLOT" then
+			ensureVisibleInScroll(ownerScroll, curSlots[1])
+			local okT, infoT = Touch.tapSlot(curSlots[1])
+			addLog("Touch Slot #1 (tab CHẠY): " .. tostring(okT) .. " [" .. tostring(infoT) .. "]")
+		elseif ev == "AUTO" then
 			clickSlotNoTouch(curSlots[1])
 		elseif ev == "InputBegan" then
 			clickSlotNoTouch(curSlots[1], "InputBegan")
@@ -3274,7 +3588,7 @@ local function pickFirstSlotInCollection()
 			local selCands = collectSelectCandidates(checkSel)
 			if #selCands > 0 then
 				addLog("Bấm nút Select (" .. ev .. ") vì Collection chưa tự đóng")
-				local closed, evSel = clickSelectNoTouch(selCands, function(b)
+				local closed, evSel = clickSelectSmart(selCands, function(b)
 					if (not b.Parent) or (not isHierarchyVisible(b)) then return true end
 					return hasLoadedUnitOnStatPotential(scanVisibleLabels())
 				end)
@@ -3359,7 +3673,7 @@ local function switchToFirstSlot(reason, shouldApplyFilter)
 end
 
 -- ==================== QUÉT UI, ĐỌC THỬ & TEST LỌC ====================
-btnScanUI.MouseButton1Click:Connect(function()
+ui.btnScanUI.MouseButton1Click:Connect(function()
 	local items = scanVisibleLabels()
 	addLog("=== QUÉT UI (" .. #items .. " mục đang hiện) ===")
 	local shown = 0
@@ -3373,7 +3687,7 @@ btnScanUI.MouseButton1Click:Connect(function()
 	setStatus("Đã quét " .. #items .. " mục (xem tab LOG).")
 end)
 
-btnTestRead.MouseButton1Click:Connect(function()
+ui.btnTestRead.MouseButton1Click:Connect(function()
 	local items = scanVisibleLabels()
 	local pct = getWorthinessPercent(items)
 	local sss = detectSSSByStatLine(items)
@@ -3394,7 +3708,7 @@ btnTestRead.MouseButton1Click:Connect(function()
 	addLog(msg .. " | Nút quay: " .. rollTxt .. " | UnitLoaded: " .. tostring(hasLoadedUnitOnStatPotential(items)))
 end)
 
-btnTestFilter.MouseButton1Click:Connect(function()
+ui.btnTestFilter.MouseButton1Click:Connect(function()
 	task.spawn(function()
 		local wasAuto = cfg.autoFilter
 		cfg.autoFilter = true
@@ -3408,7 +3722,7 @@ btnTestFilter.MouseButton1Click:Connect(function()
 	end)
 end)
 
-btnTestSwitch.MouseButton1Click:Connect(function()
+ui.btnTestSwitch.MouseButton1Click:Connect(function()
 	task.spawn(function()
 		local ok, err = switchToFirstSlot("Test", false)
 		if ok then
@@ -3420,7 +3734,7 @@ btnTestSwitch.MouseButton1Click:Connect(function()
 end)
 
 -- ==================== VÒNG LẶP CHÍNH (TAB CHẠY) ====================
-btnToggleRun.MouseButton1Click:Connect(function()
+ui.btnToggleRun.MouseButton1Click:Connect(function()
 	if isRunning then
 		stopLoop("Đã dừng thủ công | Roll: " .. rollCount)
 		return
@@ -3430,9 +3744,9 @@ btnToggleRun.MouseButton1Click:Connect(function()
 	isRunning = true
 	rollCount = 0
 	switchCount = 0
-	btnToggleRun.Text = "DỪNG QUAY"
-	btnToggleRun.BackgroundColor3 = Color3.fromRGB(185, 28, 28)
-	addLog("Bắt đầu chạy NO-TOUCH v4 | Min %: " .. cfg.minPercent .. "%")
+	ui.btnToggleRun.Text = "DỪNG QUAY"
+	ui.btnToggleRun.BackgroundColor3 = Color3.fromRGB(185, 28, 28)
+	addLog("Bắt đầu chạy v5 | Min %: " .. cfg.minPercent .. "%")
 
 	task.spawn(function()
 		local rollStall = 0
@@ -3609,4 +3923,4 @@ btnToggleRun.MouseButton1Click:Connect(function()
 	end)
 end)
 
-addLog("Đã tải bản chính 100% NO-TOUCH v4 (ưu tiên bấm thẳng Select + TEST SELECT).")
+addLog("Đã tải bản chính v5 (NO-TOUCH + Touch riêng Slot #1 / Select).")
