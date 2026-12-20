@@ -1519,7 +1519,26 @@ local function findFusePairLeftButton()
 	return best
 end
 
+-- Tìm popup Fuse theo cấu trúc của game: NotificationCenter/.../Content/Buttons/Yes (Fuse) + No (Cancel).
+-- Tên Prompt_N có thể đổi nên không gắn cứng; xác nhận bằng tiêu đề "...Fusion" trong cùng Content.
+local function findFusePrompt()
+	local nc = playerGui:FindFirstChild("NotificationCenter")
+	if not nc then return nil, nil end
+	for _, d in ipairs(nc:GetDescendants()) do
+		if d.Name == "Yes" and d:IsA("GuiButton") and d.Parent and d.Parent.Name == "Buttons" and isGuiVisible(d) then
+			local content = d.Parent.Parent
+			local titleObj = content and content:FindFirstChild("Title", true)
+			local ttl = (titleObj and titleObj:IsA("TextLabel")) and cleanLower(titleObj.Text) or ""
+			if string.find(ttl, "fusion", 1, true) then
+				return d, d.Parent:FindFirstChild("No")
+			end
+		end
+	end
+	return nil, nil
+end
+
 local function hasConfirmFusionPopup(items)
+	if findFusePrompt() then return true end
 	if isStatTokenConvertPopup(items) then return false end
 	for _, it in ipairs(items) do
 		if textMatchesAny(it.texts, { "confirm stat fusion", "transfer these stats", "confirm transfer" }) then
@@ -3121,6 +3140,39 @@ local function clickTransferStatRow(row)
 	return false
 end
 
+-- Bắn mọi signal (Activated/Click/Down/Up/InputBegan) lên nút, nút cha (3 cấp) và các nút con.
+local function fireAllSignalsOn(btn)
+	local targets, seen = {}, {}
+	local function add(o)
+		if o and not seen[o] then
+			seen[o] = true
+			table.insert(targets, o)
+		end
+	end
+	add(btn)
+	local cur = btn.Parent
+	for _ = 1, 3 do
+		if cur and cur:IsA("GuiObject") then
+			add(cur)
+			cur = cur.Parent
+		else
+			break
+		end
+	end
+	for _, d in ipairs(btn:GetDescendants()) do
+		if d:IsA("GuiButton") then add(d) end
+	end
+	local any = false
+	for _, o in ipairs(targets) do
+		if o:IsA("GuiButton") then
+			if fireButtonNoTouch(o, nil, false, false) then any = true end
+			if fireButtonNoTouch(o, "Activated", false, true) then any = true end
+		end
+		if fireInputBeganFallback(o) then any = true end
+	end
+	return any
+end
+
 local function stepTransferOnce()
 	local items = scanVisibleLabels()
 
@@ -3139,7 +3191,7 @@ local function stepTransferOnce()
 			if not (string.find(joined, "usedup", 1, true) or string.find(joined, "willbeused", 1, true)) then
 				addLog("Lưu ý: không thấy dòng cảnh báo 'used up' nhưng popup đúng là Confirm Stat Fusion -> vẫn Fuse")
 			end
-			local btnFuse = findButtonStrict(popItems, { "fuse", "confirm", "xác nhận" }, { "fuse" }, nil, 15)
+			local btnFuse = findFusePrompt() or findButtonStrict(popItems, { "fuse", "confirm", "xác nhận" }, { "fuse" }, nil, 15)
 			if not btnFuse then
 				btnFuse = findFusePairLeftButton()
 				if btnFuse then
@@ -3151,7 +3203,10 @@ local function stepTransferOnce()
 			end
 			addLog("Confirm Stat Fusion -> Fuse lần " .. attempt .. "/3")
 			local clicked
-			if attempt >= 2 and Touch.getVim() then
+			if attempt == 2 then
+				addLog("Fuse lần 2 -> bắn mọi signal lên nút + cha + con")
+				clicked = fireAllSignalsOn(btnFuse)
+			elseif attempt >= 3 and Touch.getVim() then
 				addLog("NO-TOUCH Fuse chưa đóng popup -> dùng Touch Fuse")
 				clicked = Touch.tapButton(btnFuse, "Fuse", function()
 					return not hasConfirmFusionPopup(scanVisibleLabels())
@@ -3636,8 +3691,9 @@ do
 	ui.btnClearLog = makeBtn(ui.pageLog, "XÓA LOG", Color3.fromRGB(153, 27, 27), UDim2.new(0.32, 0, 0, 28), UDim2.new(0.68, 0, 0, 0))
 
 	local logScroll = Instance.new("ScrollingFrame")
-	logScroll.Size = UDim2.new(1, 0, 1, -34)
-	logScroll.Position = UDim2.new(0, 0, 0, 34)
+	ui.btnDumpBtns = makeBtn(ui.pageLog, "DUMP NÚT (path)", Color3.fromRGB(21, 128, 61), UDim2.new(1, 0, 0, 26), UDim2.new(0, 0, 0, 32))
+	logScroll.Size = UDim2.new(1, 0, 1, -64)
+	logScroll.Position = UDim2.new(0, 0, 0, 62)
 	logScroll.BackgroundColor3 = Color3.fromRGB(15, 23, 42)
 	logScroll.ScrollBarThickness = 5
 	logScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
@@ -4339,6 +4395,43 @@ ui.btnScanUI.MouseButton1Click:Connect(function()
 		if shown >= 35 then break end
 	end
 	setStatus("Đã quét " .. #items .. " mục (xem tab LOG).")
+end)
+
+ui.btnDumpBtns.MouseButton1Click:Connect(function()
+	local lines = {}
+	for _, b in ipairs(playerGui:GetDescendants()) do
+		if b:IsA("GuiButton") and isGuiVisible(b) then
+			local parts, cur = {}, b
+			while cur and cur ~= playerGui do
+				table.insert(parts, 1, cur.Name)
+				cur = cur.Parent
+			end
+			local txt = ""
+			for _, ch in ipairs(b:GetDescendants()) do
+				if ch:IsA("TextLabel") and ch.Visible and ch.Text ~= "" then
+					txt = stripRichText(ch.Text)
+					break
+				end
+			end
+			if txt == "" and b:IsA("TextButton") then txt = stripRichText(b.Text) end
+			table.insert(lines, string.format("%s [%d,%d %dx%d] txt='%s' path=%s",
+				b.ClassName,
+				math.floor(b.AbsolutePosition.X), math.floor(b.AbsolutePosition.Y),
+				math.floor(b.AbsoluteSize.X), math.floor(b.AbsoluteSize.Y),
+				string.sub(txt, 1, 20),
+				table.concat(parts, "/")))
+		end
+	end
+	addLog("=== DUMP NÚT: " .. #lines .. " nút đang hiện ===")
+	for i = 1, math.min(#lines, 40) do
+		addLog(lines[i])
+	end
+	if type(setclipboard) == "function" then
+		pcall(setclipboard, table.concat(lines, "\n"))
+		setStatus("Đã copy " .. #lines .. " nút vào clipboard!")
+	else
+		setStatus("Dump " .. #lines .. " nút (xem tab LOG)")
+	end
 end)
 
 ui.btnTestRead.MouseButton1Click:Connect(function()
