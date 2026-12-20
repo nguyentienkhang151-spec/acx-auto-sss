@@ -4047,4 +4047,502 @@ local function applyWorthinessFilter(targetVal)
 		if sf then
 			local ratio = sweepRatios[sweepIdx] or 1.0
 			sweepIdx = (sweepIdx % #sweepRatios) + 1
-			scrollFiltersToRatio(
+			scrollFiltersToRatio(sf, ratio, 0.15)
+		end
+		return nil
+	end, 4.5, 0.16)
+
+	if not tbWorth then
+		dumpWorthinessDebug(modalRoot)
+		return false, "Không thấy ô nhập Worthiness trong Filters (TextBox=" .. tostring(lastBoxCount) .. ")"
+	end
+
+	ensureVisibleInScroll(sf, tbWorth)
+
+	local btnAtLeast = findButtonInRootHierarchy(modalRoot, { "at least", "ít nhất", "tối thiểu" })
+	if btnAtLeast then
+		ensureVisibleInScroll(sf, btnAtLeast)
+		if not isFilterOptionActive(btnAtLeast) then
+			addLog("Chọn chế độ At least")
+			local okAL = toggleFilterNoTouch(btnAtLeast, true, function()
+				return isFilterOptionActive(btnAtLeast)
+			end)
+			if not okAL then
+				addLog("Lưu ý: chưa xác nhận bật At least, tiếp tục điền Worthiness.")
+			end
+			task.wait(0.14)
+		end
+	end
+
+	ensureVisibleInScroll(sf, tbWorth)
+	setStatus("Đang điền " .. valStr .. " vào ô Worthiness...")
+	addLog("Điền " .. valStr .. " vào ô Worthiness (" .. tbWorth.Name .. ")")
+	fillTextBoxValue(tbWorth, valStr)
+	task.wait(0.24)
+
+	local okApply, errApply = clickApplyAndWaitClose(modalRoot)
+	if not okApply then
+		return false, errApply
+	end
+	return true, nil
+end
+
+local function pickFirstSlotInCollection()
+	if hasLoadedUnitOnStatPotential(scanVisibleLabels()) then
+		return true, nil
+	end
+
+	clearStaleSearchBoxes(playerGui, false)
+	setStatus("Đang chờ danh sách Slot #1 tải...")
+
+	local slots, ownerScroll = nil, nil
+	waitUntil(function()
+		if hasLoadedUnitOnStatPotential(scanVisibleLabels()) then
+			return true
+		end
+		local s, sf = findUnitSlots()
+		if #s > 0 then
+			slots = s
+			ownerScroll = sf
+			return true
+		end
+		return false
+	end, 3.5, 0.24)
+
+	if hasLoadedUnitOnStatPotential(scanVisibleLabels()) then
+		return true, nil
+	end
+
+	if (not slots) or #slots == 0 then
+		logCollectionScrolls()
+		return false, "Không còn unit nào ở Slot #1"
+	end
+
+	if ownerScroll then
+		pcall(function() ownerScroll.CanvasPosition = Vector2.new(0, 0) end)
+		task.wait(0.20)
+	end
+
+	local pickModes = cfg.touchForSelect and { "TOUCH_SLOT", "AUTO", "MouseButton1Click" } or { "AUTO", "MouseButton1Click", "DOWN_UP", "InputBegan" }
+	for attempt, ev in ipairs(pickModes) do
+		if hasLoadedUnitOnStatPotential(scanVisibleLabels()) then
+			addLog("Đã vào bảng chỉ số với unit mới.")
+			waitUnitSettleAfterPick()
+			return true, nil
+		end
+
+		local curSlots = findUnitSlots()
+		if #curSlots == 0 then
+			if hasLoadedUnitOnStatPotential(scanVisibleLabels()) then
+				waitUnitSettleAfterPick()
+				return true, nil
+			end
+			return false, "Không còn unit nào ở Slot #1"
+		end
+
+		setStatus("Đang chọn Slot #1 (" .. ev .. ")...")
+		addLog("Chọn Slot #1 (" .. curSlots[1].Name .. ") [lần " .. attempt .. " - " .. ev .. "]")
+		if ev == "TOUCH_SLOT" then
+			ensureVisibleInScroll(ownerScroll, curSlots[1])
+			local okT, infoT = Touch.tapSlot(curSlots[1])
+			addLog("Touch Slot #1 (tab CHẠY): " .. tostring(okT) .. " [" .. tostring(infoT) .. "]")
+		elseif ev == "AUTO" then
+			clickSlotNoTouch(curSlots[1])
+		elseif ev == "InputBegan" then
+			clickSlotNoTouch(curSlots[1], "InputBegan")
+		else
+			clickNoTouch(curSlots[1], ev)
+		end
+
+		local loadedUnit = waitUntil(function()
+			return hasLoadedUnitOnStatPotential(scanVisibleLabels())
+		end, 1.2, 0.22)
+
+		if loadedUnit then
+			addLog("Đã chọn xong Slot #1 -> chờ ổn định chỉ số...")
+			waitUnitSettleAfterPick()
+			return true, nil
+		end
+
+		local checkSel = scanVisibleLabels()
+		if isCollectionOpen(checkSel) then
+			local selCands = collectSelectCandidates(checkSel)
+			if #selCands > 0 then
+				addLog("Bấm nút Select (" .. ev .. ") vì Collection chưa tự đóng")
+				local closed, evSel = clickSelectSmart(selCands, function(b)
+					if (not b.Parent) or (not isHierarchyVisible(b)) then return true end
+					return hasLoadedUnitOnStatPotential(scanVisibleLabels())
+				end)
+				if closed then
+					addLog("Select (tab CHẠY) thành công [" .. tostring(evSel) .. "]")
+					waitUnitSettleAfterPick()
+					return true, nil
+				end
+			end
+		end
+	end
+
+	if hasLoadedUnitOnStatPotential(scanVisibleLabels()) then
+		waitUnitSettleAfterPick()
+		return true, nil
+	end
+
+	logSlotStructure(slots[1])
+	return false, "Đã kích hoạt Slot #1 nhưng chưa vào được bảng chỉ số"
+end
+
+local function runInitialFilterAndPickFirst()
+	if cfg.autoTeleport then
+		teleportToStatPad()
+		if not isRunning then return false, "Đã dừng" end
+	end
+
+	if not cfg.autoFilter then
+		return true, nil
+	end
+
+	local items = scanVisibleLabels()
+	if isFiltersModalOpen(items) then
+		addLog("Đang ở bảng Filters -> tiến hành lọc đầu tiên.")
+	elseif isCollectionOpen(items) then
+		addLog("Đang ở Bộ sưu tập -> tiến hành mở Filters.")
+	else
+		setStatus("Mở Bộ sưu tập để lọc Worthiness đầu tiên...")
+		local okOpen, errOpen = openCollectionFromStatScreen()
+		if not okOpen then
+			return false, errOpen
+		end
+	end
+
+	local okF, errF = applyWorthinessFilter(cfg.minPercent)
+	if not okF then
+		addLog("Quét Worthiness lỗi lần 1 (" .. tostring(errF) .. ") -> chờ 0.55s thử lại...")
+		task.wait(0.55)
+		local retryItems = scanVisibleLabels()
+		if isFiltersModalOpen(retryItems) or isCollectionOpen(retryItems) then
+			okF, errF = applyWorthinessFilter(cfg.minPercent)
+		end
+	end
+	if not okF then
+		return false, errF
+	end
+
+	local okP, errP = pickFirstSlotInCollection()
+	if not okP then
+		return false, errP
+	end
+
+	return true, nil
+end
+
+local function switchToFirstSlot(reason, shouldApplyFilter)
+	local items = scanVisibleLabels()
+	setStatus("Đổi unit (" .. reason .. ") -> mở Bộ sưu tập...")
+	addLog("Đổi unit (" .. reason .. ")")
+
+	if not isCollectionOpen(items) and (not isFiltersModalOpen(items)) then
+		local okOpen, errOpen = openCollectionFromStatScreen()
+		if not okOpen then
+			return false, errOpen, false
+		end
+	end
+
+	local filterDone = false
+	if cfg.autoFilter and shouldApplyFilter then
+		local okF, errF = applyWorthinessFilter(cfg.minPercent)
+		if okF then
+			filterDone = true
+		else
+			addLog("Bỏ qua lọc (" .. tostring(errF) .. "), tiếp tục chọn Slot #1.")
+		end
+	end
+
+	local okP, errP = pickFirstSlotInCollection()
+	return okP, errP, filterDone
+end
+
+-- ==================== QUÉT UI, ĐỌC THỬ & TEST LỌC ====================
+ui.btnScanUI.MouseButton1Click:Connect(function()
+	local items = scanVisibleLabels()
+	addLog("=== QUÉT UI (" .. #items .. " mục đang hiện) ===")
+	local shown = 0
+	for _, it in ipairs(items) do
+		local btn = findRealButtonNoTouch(it.obj, 680, 280)
+		local tag = btn and ("[BTN:" .. btn.Name .. "|" .. describeButtonConns(btn) .. "] ") or "[TXT] "
+		addLog(tag .. table.concat(it.texts, " / "))
+		shown = shown + 1
+		if shown >= 35 then break end
+	end
+	setStatus("Đã quét " .. #items .. " mục (xem tab LOG).")
+end)
+
+ui.btnTestRead.MouseButton1Click:Connect(function()
+	local items = scanVisibleLabels()
+	local pct = getWorthinessPercent(items)
+	local sss = detectSSSByStatLine(items)
+	local btnRoll, itRoll = findRerollButton(items)
+	local btnConv = findConvertButton(items)
+	local btnDU = findButtonByKeywords(items, DU_KEYWORDS)
+
+	local sssStr = (#sss.allNames > 0) and table.concat(sss.allNames, ",") or "Không"
+	local rollTxt = itRoll and itRoll.primary or "X"
+	local msg = string.format("Test | %%: %s | SSS: %s | Q:%s C:%s DU:%s",
+		pct and (tostring(pct) .. "%") or "--",
+		sssStr,
+		btnRoll and "OK" or "X",
+		btnConv and "OK" or "X",
+		btnDU and "OK" or "X"
+	)
+	setStatus(msg)
+	addLog(msg .. " | Nút quay: " .. rollTxt .. " | UnitLoaded: " .. tostring(hasLoadedUnitOnStatPotential(items)))
+end)
+
+ui.btnTestFilter.MouseButton1Click:Connect(function()
+	task.spawn(function()
+		local wasAuto = cfg.autoFilter
+		cfg.autoFilter = true
+		local ok, err = runInitialFilterAndPickFirst()
+		cfg.autoFilter = wasAuto
+		if ok then
+			setStatus("Đã chạy lọc >=" .. cfg.minPercent .. "% và chọn Slot #1!")
+		else
+			setStatus("Lỗi lọc: " .. tostring(err))
+		end
+	end)
+end)
+
+ui.btnTestSwitch.MouseButton1Click:Connect(function()
+	task.spawn(function()
+		local ok, err = switchToFirstSlot("Test", false)
+		if ok then
+			setStatus("Thử chọn Slot #1 thành công!")
+		else
+			setStatus("Lỗi đổi unit: " .. tostring(err))
+		end
+	end)
+end)
+
+-- ==================== VÒNG LẶP CHÍNH (TAB CHẠY) ====================
+ui.btnToggleRun.MouseButton1Click:Connect(function()
+	if isRunning then
+		stopLoop("Đã dừng thủ công | Roll: " .. rollCount)
+		return
+	end
+
+	if isTransferRunning then stopTransfer() end
+	isRunning = true
+	rollCount = 0
+	switchCount = 0
+	ui.btnToggleRun.Text = "DỪNG QUAY"
+	ui.btnToggleRun.BackgroundColor3 = Color3.fromRGB(185, 28, 28)
+	addLog("Bắt đầu chạy v6.2 (Fix Worthiness đa clone + Touch Convert) | Min %: " .. cfg.minPercent .. "%")
+
+	task.spawn(function()
+		local rollStall = 0
+		local convertStall = 0
+		local worthMissCount = 0
+		local emptySwitchStreak = 0
+		local unitActionCount = 0
+		local filterApplied = false
+		local lastSig = nil
+		local lastAct = nil
+
+		if cfg.autoFilter or cfg.autoTeleport then
+			local okInit, errInit = runInitialFilterAndPickFirst()
+			if not isRunning then return end
+			if okInit then
+				if cfg.autoFilter then
+					filterApplied = true
+					addLog("Hoàn tất chuẩn bị -> bắt đầu kiểm tra unit ở Slot #1.")
+				end
+			else
+				stopLoop("Dừng ở bước chuẩn bị đầu tiên: " .. tostring(errInit))
+				return
+			end
+		end
+
+		local function handleSwitch(reason)
+			if not cfg.autoSwitch then
+				stopLoop("Dừng: " .. reason .. " | Roll: " .. rollCount)
+				return false
+			end
+
+			if unitActionCount > 0 then
+				emptySwitchStreak = 0
+			else
+				emptySwitchStreak = emptySwitchStreak + 1
+			end
+
+			if emptySwitchStreak >= 2 then
+				stopLoop("Dừng: Slot #1 không còn unit đủ điều kiện (" .. reason .. ") | Roll: " .. rollCount)
+				return false
+			end
+
+			local ok, err, didFilter = switchToFirstSlot(reason, not filterApplied)
+			if didFilter then
+				filterApplied = true
+			end
+			if not ok then
+				stopLoop("Dừng: " .. tostring(err) .. " (" .. reason .. ") | Roll: " .. rollCount)
+				return false
+			end
+
+			switchCount = switchCount + 1
+			unitActionCount = 0
+			rollStall = 0
+			convertStall = 0
+			worthMissCount = 0
+			lastSig = nil
+			lastAct = nil
+			return true
+		end
+
+		local function doConvertAction(items, sss, sig)
+			local btnConv = findConvertButton(items)
+			if not btnConv then
+				return handleSwitch("Không thấy nút Convert / Chuyển đổi")
+			end
+			lastSig = sig
+			lastAct = "CONVERT"
+			rollStall = 0
+			local matchedStr = table.concat(sss.matchedNames, ",")
+			setStatus("Ra SSS [" .. matchedStr .. "] -> Touch Convert...")
+			addLog("Ra SSS [" .. matchedStr .. "] -> Convert (" .. (cfg.touchForConvert and "Touch" or "NO-TOUCH") .. ")")
+
+			if cfg.touchForConvert then
+				if Touch.getVim() then
+					local hadTokenPopupBefore = isStatTokenConvertPopup(items)
+					local hadConfirmBefore = (findConfirmButton(items) ~= nil)
+					local okTap, tapInfo = Touch.tapButton(btnConv, "Convert", function(b)
+						if (not b.Parent) or (not isHierarchyVisible(b)) then
+							return true
+						end
+						local cur = scanVisibleLabels()
+						if (not hadTokenPopupBefore and isStatTokenConvertPopup(cur))
+							or (not hadConfirmBefore and findConfirmButton(cur) ~= nil) then
+							return true
+						end
+						local curPct = getWorthinessPercent(cur)
+						local curSss = detectSSSByStatLine(cur)
+						return buildSignature(cur, curPct, curSss.hasTarget) ~= sig
+					end, true)
+					addLog("Kết quả Touch Convert: " .. tostring(okTap) .. " [" .. tostring(tapInfo) .. "]")
+				else
+					addLog("Thiếu VirtualInputManager -> dự phòng NO-TOUCH cho Convert")
+					clickNoTouchAsync(btnConv)
+				end
+			else
+				clickNoTouchAsync(btnConv)
+			end
+
+			if cfg.confirmDelay > 0 then
+				task.wait(math.min(cfg.confirmDelay, 0.35))
+			end
+			if isRunning then
+				local btnConfirm = waitUntil(function()
+					return findConfirmButton(scanVisibleLabels())
+				end, math.max(cfg.confirmDelay + 0.6, 1.3), 0.18)
+				if btnConfirm then
+					setStatus("Đang Confirm / Xác nhận...")
+					addLog("Confirm")
+					clickNoTouchAsync(btnConfirm)
+				else
+					addLog("Chưa thấy nút Confirm sau khi chạm Convert.")
+				end
+			end
+			task.wait(0.45)
+			return true
+		end
+
+		local function doRollAction(items, pct, sig)
+			local btnRoll, itRoll = findRerollButton(items)
+			if not btnRoll then
+				setStatus("Không tìm thấy nút Reroll / Quay lại!")
+				task.wait(0.8)
+				return true
+			end
+			lastSig = sig
+			lastAct = "ROLL"
+			convertStall = 0
+			rollCount = rollCount + 1
+			unitActionCount = unitActionCount + 1
+			setStatus("Chạy | %: " .. pct .. "% | Đổi: " .. switchCount .. " | Roll: " .. rollCount)
+			addLog("Quay #" .. rollCount .. " [" .. (itRoll and itRoll.primary or "Reroll") .. "] | %: " .. pct .. "%")
+			clickNoTouch(btnRoll)
+			task.wait(cfg.rollDelay)
+			return true
+		end
+
+		while isRunning do
+			local items = scanVisibleLabels()
+			if not isRunning then break end
+
+			if isStatTokenConvertPopup(items) then
+				local btnConfirmToken = findConfirmButton(items)
+				if btnConfirmToken then
+					addLog("Popup Convert to a Stat Token? -> Confirm")
+					clickNoTouchAsync(btnConfirmToken)
+					task.wait(0.45)
+				else
+					task.wait(0.25)
+				end
+			elseif hasConfirmPopup(items) then
+				addLog("Phát hiện popup cảnh báo bộ lọc -> Đổi sang Slot #1.")
+				if not handleSwitch("Popup cảnh báo") then break end
+			elseif (not hasLoadedUnitOnStatPotential(items)) and hasNoUnitSelected(items) then
+				addLog("Chưa có unit nào được chọn -> Mở chọn Slot #1.")
+				if not handleSwitch("Chưa chọn unit") then break end
+			else
+				local pct = getWorthinessPercent(items)
+				local sss = detectSSSByStatLine(items)
+
+				if not pct then
+					worthMissCount = worthMissCount + 1
+					setStatus("Chờ % Worthiness... (" .. worthMissCount .. ") | Roll: " .. rollCount)
+					if worthMissCount == 4 then
+						addLog("Chưa đọc được % Worthiness (màn có thể đang tải hoặc khác ngôn ngữ UI). Bấm ĐỌC THỬ để kiểm tra.")
+					end
+					task.wait(0.8)
+				else
+					worthMissCount = 0
+					local sig = buildSignature(items, pct, sss.hasTarget)
+
+					if sss.hasTarget then
+						if lastAct == "CONVERT" and sig == lastSig then
+							convertStall = convertStall + 1
+							addLog("Chuyển đổi không đổi (" .. convertStall .. "/" .. cfg.maxStall .. ")")
+							if convertStall >= cfg.maxStall then
+								if not handleSwitch("Không chuyển đổi được nữa") then break end
+							else
+								if not doConvertAction(items, sss, sig) then break end
+							end
+						else
+							if lastAct == "CONVERT" then
+								unitActionCount = unitActionCount + 1
+							end
+							convertStall = 0
+							if not doConvertAction(items, sss, sig) then break end
+						end
+					elseif pct < cfg.minPercent then
+						if not handleSwitch(pct .. "% dưới mốc " .. cfg.minPercent .. "%") then break end
+					else
+						if lastAct == "ROLL" and sig == lastSig then
+							rollStall = rollStall + 1
+							addLog("Quay không đổi (" .. rollStall .. "/" .. cfg.maxStall .. ") | %: " .. pct .. "%")
+							if rollStall >= cfg.maxStall then
+								if not handleSwitch("Hết lượt hoặc không quay được nữa") then break end
+							else
+								if not doRollAction(items, pct, sig) then break end
+							end
+						else
+							rollStall = 0
+							if not doRollAction(items, pct, sig) then break end
+						end
+					end
+				end
+			end
+		end
+	end)
+end)
+
+addLog("Đã tải bản chính v6.2 (Fix Worthiness đa clone + Touch Convert + Fix thẻ Sacrifice + lọc SACRIFICE chỉ bật 1 stat SSS).")
