@@ -14,7 +14,7 @@ l.Position = UDim2.new(0, 60, 0, 40)
 l.BackgroundColor3 = Color3.fromRGB(21, 128, 61)
 l.TextColor3 = Color3.new(1, 1, 1)
 l.TextSize = 13
-l.Text = "v6.8 dang nap..."
+l.Text = "v6.10 dang nap..."
 l.Parent = g
 task.delay(5, function() pcall(function() g:Destroy() end) end)
 end)
@@ -77,6 +77,8 @@ transferRng = true,
 requireTradeable = true,
 transferMaxCycles = 90,
 transferStepDelay = 0.45,
+keepFixed = nil, -- nil: tự chạy lần lượt các nhóm | số: chỉ chạy đúng nhóm đó
+onStatChange = nil,
 keepBySSS = false, -- true: chọn unit KEEP theo SSS có sẵn (xem PROFILES trong PathMode)
 usePathMode = true, -- true: tìm nút theo đường dẫn (nhẹ). false: quét chữ như v6.3
 }
@@ -2536,6 +2538,7 @@ ui.btnTrfSpa.Text = "SPA: " .. (cfg.transferSpa and "CHỌN" or "---")
 ui.btnTrfSpa.BackgroundColor3 = cfg.transferSpa and Color3.fromRGB(4, 120, 87) or Color3.fromRGB(71, 85, 105)
 ui.btnTrfRng.Text = "RNG: " .. (cfg.transferRng and "CHỌN" or "---")
 ui.btnTrfRng.BackgroundColor3 = cfg.transferRng and Color3.fromRGB(4, 120, 87) or Color3.fromRGB(71, 85, 105)
+if cfg.onStatChange then pcall(cfg.onStatChange) end
 end
 local function setSingleTransferTarget(statKey)
 cfg.transferDmg = (statKey == "DMG")
@@ -2935,9 +2938,9 @@ StatsRange = "RNG", range_stat = "RNG",
 }
 local ROWNAME = { DMG = "Damage", SPA = "SPA", RNG = "Range" }
 local PROFILES = {
-SPA = { { "RNG" }, { "RNG", "DMG" } },
-DMG = { { "RNG" }, { "RNG", "SPA" } },
-RNG = { { "SPA" }, { "DMG" }, { "SPA", "DMG" } },
+SPA = { { "RNG", "DMG" }, { "RNG" } },
+DMG = { { "RNG", "SPA" }, { "RNG" } },
+RNG = { { "SPA", "DMG" }, { "SPA" }, { "DMG" } },
 }
 PM.profile = 1
 PM.profStat = nil
@@ -2947,8 +2950,18 @@ PM.profStat = key
 PM.profile = 1
 end
 local profs = PROFILES[key] or { {} }
+if cfg.keepFixed then PM.profile = cfg.keepFixed end
 if PM.profile > #profs then PM.profile = #profs end
+if PM.profile < 1 then PM.profile = 1 end
 return profs[PM.profile], #profs
+end
+function PM.profiles(key)
+return PROFILES[key] or { {} }
+end
+function PM.groupText(key, n)
+local profs = PROFILES[key] or { {} }
+local g = profs[n] or {}
+return table.concat(g, "+") .. " SSS"
 end
 function PM.reqSet(key)
 local set = {}
@@ -3262,7 +3275,7 @@ return card ~= nil
 end, 1.2, 0.2)
 end
 if not card then
-if cfg.keepBySSS then
+if cfg.keepBySSS and not cfg.keepFixed then
 local _, total = PM.reqList(key)
 if PM.profile < total then
 PM.profile = PM.profile + 1
@@ -3836,7 +3849,7 @@ ui.btnTrfRng = makeBtn(ui.pageTrf, "RNG: CHỌN", Color3.fromRGB(4, 120, 87), UD
 ui.btnTestSelect = makeBtn(ui.pageTrf, "TEST SELECT", Color3.fromRGB(21, 128, 61), UDim2.new(0.32, 0, 0, 24), UDim2.new(0, 0, 0, 170))
 ui.btnTouchToggle = makeBtn(ui.pageTrf, "Touch: BẬT", Color3.fromRGB(124, 58, 237), UDim2.new(0.32, 0, 0, 24), UDim2.new(0.34, 0, 0, 170))
 ui.btnTelePadManual = makeBtn(ui.pageTrf, "TELE BỆ", Color3.fromRGB(51, 65, 85), UDim2.new(0.32, 0, 0, 24), UDim2.new(0.68, 0, 0, 170))
-ui.btnKeepSSS = makeBtn(ui.pageTrf, "KEEP theo SSS có sẵn: TẮT", Color3.fromRGB(71, 85, 105), UDim2.new(1, 0, 0, 26), UDim2.new(0, 0, 0, 198))
+ui.btnKeepSSS = makeBtn(ui.pageTrf, "KEEP theo SSS: TẮT (unit không có SSS)", Color3.fromRGB(71, 85, 105), UDim2.new(1, 0, 0, 26), UDim2.new(0, 0, 0, 198))
 ui.btnKeepSSS.TextSize = 10
 ui.btnTestSelect.TextSize = 10
 ui.btnTouchToggle.TextSize = 10
@@ -4196,19 +4209,52 @@ end
 end)
 end)
 local function refreshKeepSSSBtn()
-ui.btnKeepSSS.Text = "KEEP theo SSS có sẵn: " .. (cfg.keepBySSS and "BẬT" or "TẮT")
-ui.btnKeepSSS.BackgroundColor3 = cfg.keepBySSS and Color3.fromRGB(4, 120, 87) or Color3.fromRGB(71, 85, 105)
+if not ui.btnKeepSSS then return end
+local key = getActiveTransferKey()
+local total = #PathMode.profiles(key)
+if cfg.keepFixed and cfg.keepFixed > total then cfg.keepFixed = total end
+if not cfg.keepBySSS then
+ui.btnKeepSSS.Text = "KEEP theo SSS: TẮT (unit không có SSS)"
+ui.btnKeepSSS.BackgroundColor3 = Color3.fromRGB(71, 85, 105)
+elseif not cfg.keepFixed then
+ui.btnKeepSSS.Text = "KEEP theo SSS: TỰ ĐỘNG (nhóm 1→" .. total .. ")"
+ui.btnKeepSSS.BackgroundColor3 = Color3.fromRGB(4, 120, 87)
+else
+ui.btnKeepSSS.Text = "KEEP chỉ nhóm " .. cfg.keepFixed .. "/" .. total .. ": " .. PathMode.groupText(key, cfg.keepFixed)
+ui.btnKeepSSS.BackgroundColor3 = Color3.fromRGB(180, 83, 9)
+end
+end
+cfg.onStatChange = function()
+PathMode.keepKey = nil
+transferUnitFilterApplied = false
+refreshKeepSSSBtn()
 end
 ui.btnKeepSSS.MouseButton1Click:Connect(function()
-cfg.keepBySSS = not cfg.keepBySSS
+local key = getActiveTransferKey()
+local total = #PathMode.profiles(key)
+if not cfg.keepBySSS then
+cfg.keepBySSS = true
+cfg.keepFixed = nil
+elseif not cfg.keepFixed then
+cfg.keepFixed = 1
+elseif cfg.keepFixed < total then
+cfg.keepFixed = cfg.keepFixed + 1
+else
+cfg.keepBySSS = false
+cfg.keepFixed = nil
+end
 PathMode.profile = 1
 PathMode.keepKey = nil
 transferUnitFilterApplied = false
 refreshKeepSSSBtn()
 if cfg.keepBySSS then
-addLog("KEEP theo SSS có sẵn: BẬT (chỉ chạy ở chế độ đường dẫn). SPA<-RNG | DMG<-RNG | RNG<-SPA/DMG")
+local parts = {}
+for n = 1, total do
+table.insert(parts, "nhóm " .. n .. " = " .. PathMode.groupText(key, n))
+end
+addLog("KEEP theo SSS (" .. key .. "): " .. table.concat(parts, " | ") .. (cfg.keepFixed and (" -> chỉ chạy nhóm " .. cfg.keepFixed) or " -> tự chạy lần lượt"))
 else
-addLog("KEEP theo SSS có sẵn: TẮT (lấy unit không có SSS nào)")
+addLog("KEEP theo SSS: TẮT (lấy unit không có SSS nào)")
 end
 end)
 ui.btnClearLog.MouseButton1Click:Connect(function()
@@ -4781,7 +4827,7 @@ addLog("Đã tải bản chính v6.2 (Fix Worthiness đa clone + Touch Convert +
 end, function(e) return tostring(e) .. "\n" .. tostring(debug.traceback()) end)
 if not __ok then
 pcall(function()
-local msg = "LOI v6.8:\n" .. tostring(__err)
+local msg = "LOI v6.10:\n" .. tostring(__err)
 warn(msg)
 print(msg)
 if type(setclipboard) == "function" then pcall(setclipboard, msg) end
