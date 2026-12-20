@@ -1111,7 +1111,7 @@ end
 
 local function isStatTokenConvertPopup(items)
 	for _, it in ipairs(items) do
-		if textMatchesAny(it.texts, { "convert to a stat token", "stat token" }) then
+		if textMatchesAny(it.texts, { "convert to a stat token" }) then
 			return true
 		end
 	end
@@ -2511,14 +2511,22 @@ local function clickSelectSmart(selCands, isClosedOverride)
 end
 
 local function waitVerifySlotStillEmpty(targetSide)
-	local onTransfer = waitUntil(function()
-		return isStatTransferScreen(scanVisibleLabels())
-	end, 0.9, 0.22)
-	if onTransfer then
-		local vState = getTransferSlotState(scanVisibleLabels())
-		return (targetSide == "KEEP") and vState.keepEmpty or vState.sacrificeEmpty
+	-- Chờ UI cập nhật (game lag): chỉ coi là "vẫn trống" nếu suốt thời gian chờ ô không hề được lấp.
+	local seenTransfer = false
+	local filled = waitUntil(function()
+		local cur = scanVisibleLabels()
+		if not isStatTransferScreen(cur) then
+			return false
+		end
+		seenTransfer = true
+		local vState = getTransferSlotState(cur)
+		local empty = (targetSide == "KEEP") and vState.keepEmpty or vState.sacrificeEmpty
+		return not empty
+	end, 1.8, 0.25)
+	if not seenTransfer then
+		return false
 	end
-	return false
+	return not filled
 end
 
 -- ==================== LỌC FILTERS (SACRIFICE CHỈ BẬT 1 Ô SSS DUY NHẤT) ====================
@@ -3095,11 +3103,19 @@ local function stepTransferOnce()
 				return false, "Có popup Confirm Stat Fusion nhưng không tìm thấy nút Fuse"
 			end
 			addLog("Confirm Stat Fusion -> Fuse lần " .. attempt .. "/3")
-			local clicked = clickNoTouch(btnFuse)
+			local clicked
+			if attempt >= 2 and Touch.getVim() then
+				addLog("NO-TOUCH Fuse chưa đóng popup -> dùng Touch Fuse")
+				clicked = Touch.tapButton(btnFuse, "Fuse", function()
+					return not hasConfirmFusionPopup(scanVisibleLabels())
+				end, true)
+			else
+				clicked = clickNoTouch(btnFuse)
+			end
 			if clicked then
 				local closed = waitUntil(function()
 					return not hasConfirmFusionPopup(scanVisibleLabels())
-				end, 1.25, 0.18)
+				end, 1.6, 0.18)
 				if closed then
 					collectionFilteredOnce = false
 					didClearRetry = { KEEP = false, SACRIFICE = false }
@@ -3340,7 +3356,7 @@ local function stepTransferOnce()
 
 		local gotPopup = waitUntil(function()
 			return hasConfirmFusionPopup(scanVisibleLabels())
-		end, 2.4, 0.18)
+		end, 4.5, 0.18)
 		if not gotPopup then
 			return false, "Đã bấm Transfer nhưng không xuất hiện Confirm Stat Fusion; chưa xác nhận đã chuyển"
 		end
