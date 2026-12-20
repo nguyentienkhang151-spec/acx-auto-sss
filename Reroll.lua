@@ -14,7 +14,7 @@ l.Position = UDim2.new(0, 60, 0, 40)
 l.BackgroundColor3 = Color3.fromRGB(21, 128, 61)
 l.TextColor3 = Color3.new(1, 1, 1)
 l.TextSize = 13
-l.Text = "v6.12 dang nap..."
+l.Text = "v6.13 dang nap..."
 l.Parent = g
 task.delay(5, function() pcall(function() g:Destroy() end) end)
 end)
@@ -2948,6 +2948,7 @@ PM.profile = 1
 PM.profStat = nil
 PM.skipCount = 0 -- số unit đầu danh sách đã bị bỏ qua (không hợp)
 PM.armed = {} -- các dòng stat script đã bấm chọn ở SACRIFICE (game cho chọn nhiều dòng)
+PM.keepFromList = false -- true: unit KEEP hiện tại do script chọn từ danh sách Collection
 PM.keepGrades = nil -- hạng THẬT của unit KEEP (đọc lúc chọn; màn Transfer hiện hạng xem trước khi đã chọn dòng)
 PM.tokMis = 0
 function PM.reqList(key)
@@ -3017,46 +3018,6 @@ addLog(why .. " -> sang nhóm token " .. PM.mGroup .. "/" .. total .. ": " .. PM
 return true
 end
 return false
-end
-function PM.ovRead()
-local base = G("collection/grid/OverviewHost/UnitOverview/Column/Card/Stats/Top/StatRow")
-if not base then return nil end
-local out = {}
-for k, nm in pairs({ DMG = "damage", SPA = "attack_cooldown", RNG = "range" }) do
-local t = TU(sub(base, nm .. "/Frame/ImageLabel/TextLabel"))
-if t == "" then return nil end
-out[k] = t
-end
-return out
-end
-function PM.ovGrades()
-local a = PM.ovRead()
-if not a then return nil end
-task.wait(0.15)
-local b = PM.ovRead()
-if not b then return nil end
-for k, v in pairs(a) do
-if b[k] ~= v then
-task.wait(0.3)
-return PM.ovRead()
-end
-end
-return a
-end
-function PM.keepBad(g, key)
-if cfg.multiMode then
-for _, k in ipairs((PM.mList())) do
-if g[k] == "SSS" then return "đã SSS " .. ROWNAME[k] end
-end
-return nil
-end
-if cfg.keepBySSS then
-for k in pairs(PM.reqSet(key)) do
-if g[k] ~= "SSS" then return "thiếu SSS " .. ROWNAME[k] .. " theo nhóm lọc" end
-end
-end
-if (not cfg.autoStat) and g[key] == "SSS" then return "đã SSS " .. ROWNAME[key] end
-return nil
 end
 function PM.wantKeepKey(key)
 if cfg.multiMode then
@@ -3132,8 +3093,18 @@ end
 return verify() and true or false
 end
 local function sideEmpty(side)
-local t = T(side and side:FindFirstChild("UnitName"))
+if not side then return true end
+local holder = sub(side, "Slot/Box/Holder")
+if holder then
+for _, c in ipairs(holder:GetChildren()) do
+if c:IsA("GuiObject") and isHierarchyVisible(c) then return false end
+end
+end
+local emptyBox = sub(side, "Slot/Box/Empty")
+if emptyBox and isHierarchyVisible(emptyBox) then return true end
+local t = T(side:FindFirstChild("UnitName"))
 return t == "" or string.find(t, "no unit", 1, true) ~= nil
+or string.find(t, "chưa có", 1, true) ~= nil or string.find(t, "chua co", 1, true) ~= nil
 end
 local function gradeOf(side, row)
 return TU(sub(side, row .. "/Card/Content/Grade/Squish/Grade/TextLabel"))
@@ -3275,6 +3246,7 @@ lastTransferClickAt = 0
 PM.repick = 0
 PM.armed = {}
 PM.keepGrades = nil
+PM.keepFromList = false
 addLog("Fuse hoàn tất: popup đã đóng")
 return true, "fused"
 end
@@ -3362,6 +3334,46 @@ return false, "Bấm Use/Select nhưng cửa sổ Items chưa đóng"
 end
 PM.tabDone = false
 return true, "token_selected"
+end
+function PM.ovRead()
+local base = G("collection/grid/OverviewHost/UnitOverview/Column/Card/Stats/Top/StatRow")
+if not base then return nil end
+local out = {}
+for k, nm in pairs({ DMG = "damage", SPA = "attack_cooldown", RNG = "range" }) do
+local t = TU(sub(base, nm .. "/Frame/ImageLabel/TextLabel"))
+if t == "" then return nil end
+out[k] = t
+end
+return out
+end
+function PM.ovGrades()
+local a = PM.ovRead()
+if not a then return nil end
+task.wait(0.15)
+local b = PM.ovRead()
+if not b then return nil end
+for k, v in pairs(a) do
+if b[k] ~= v then
+task.wait(0.3)
+return PM.ovRead()
+end
+end
+return a
+end
+function PM.keepBad(g, key)
+if cfg.multiMode then
+for _, k in ipairs((PM.mList())) do
+if g[k] == "SSS" then return "đã SSS " .. ROWNAME[k] end
+end
+return nil
+end
+if cfg.keepBySSS then
+for k in pairs(PM.reqSet(key)) do
+if g[k] ~= "SSS" then return "thiếu SSS " .. ROWNAME[k] .. " theo nhóm lọc" end
+end
+end
+if (not cfg.autoStat) and g[key] == "SSS" then return "đã SSS " .. ROWNAME[key] end
+return nil
 end
 function PM.findScroll(frames)
 local cur = frames
@@ -3452,9 +3464,11 @@ addLog(string.format("Bỏ qua unit (%s) [DMG=%s SPA=%s RNG=%s] - đã bỏ qua 
 return true, "skip_in_collection"
 end
 PM.keepGrades = g
+PM.keepFromList = true
 addLog(string.format("Unit KEEP: DMG=%s SPA=%s RNG=%s", g.DMG, g.SPA, g.RNG))
 else
 PM.keepGrades = nil
+PM.keepFromList = true
 end
 local sel = selBtn()
 if not sel then return false, "Không thấy nút Select" end
@@ -3486,7 +3500,10 @@ end
 return true
 end
 local function skipKeep(keep, why)
+if PM.keepFromList then
 PM.skipCount = PM.skipCount + 1
+end
+PM.keepFromList = false
 PM.armed = {}
 PM.keepGrades = nil
 if PM.skipCount > 60 then
@@ -3506,8 +3523,8 @@ end
 return set
 end
 local function feeOn()
-local c = feeText()
-return c ~= "" and c ~= "0"
+local digits = string.gsub(feeText(), "[^%d]", "")
+return (tonumber(digits) or 0) > 0
 end
 local function selCount()
 local h = T(sub(RC(), "Center/Hint"))
@@ -3586,6 +3603,7 @@ if sideEmpty(keep) then
 addLog("KEEP trống -> mở Collection")
 PM.armed = {}
 PM.keepGrades = nil
+PM.keepFromList = false
 local ok, err = openSlot(keep, colOpen, "KEEP")
 if not ok then return false, err end
 return true, "opened_keep"
@@ -5173,7 +5191,7 @@ addLog("Đã tải bản chính v6.2 (Fix Worthiness đa clone + Touch Convert +
 end, function(e) return tostring(e) .. "\n" .. tostring(debug.traceback()) end)
 if not __ok then
 pcall(function()
-local msg = "LOI v6.12:\n" .. tostring(__err)
+local msg = "LOI v6.13:\n" .. tostring(__err)
 warn(msg)
 print(msg)
 if type(setclipboard) == "function" then pcall(setclipboard, msg) end
