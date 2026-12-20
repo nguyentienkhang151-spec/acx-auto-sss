@@ -1028,6 +1028,347 @@ local function findRealButtonNoTouch(targetObj, maxW, maxH)
 	if #cands > 0 then
 		return cands[1]
 	end
+	return (targetObj and targetObj:IsA("GuiButton")) and targetObal low = string.lower(raw)
+		for _, ew in ipairs(exactWords) do
+			if low == string.lower(ew) then
+				return true, raw
+			end
+		end
+	end
+	return false, nil
+end
+
+-- Tối ưu FPS: bỏ qua cả nhánh UI đang ẩn (không duyệt con cháu) + dùng lại kết quả quét trong 0.12s.
+local scanCache, scanCacheT = nil, 0
+
+local function scanWalk(node, items)
+	for _, ch in ipairs(node:GetChildren()) do
+		local n = ch.Name
+		if n ~= UI_NAME and n ~= "ACX_TouchDot" then
+			local skip = false
+			if ch:IsA("LayerCollector") then
+				skip = not ch.Enabled
+			elseif ch:IsA("GuiObject") then
+				if not ch.Visible then
+					skip = true
+				elseif ch:IsA("CanvasGroup") and ch.GroupTransparency >= 0.95 then
+					skip = true
+				end
+			end
+			if not skip then
+				if (ch:IsA("TextLabel") or ch:IsA("TextButton")) and ch.TextTransparency < 0.95 and isGuiVisible(ch) then
+					local texts = getObjTexts(ch)
+					if #texts > 0 then
+						local pos = ch.AbsolutePosition
+						local sz = ch.AbsoluteSize
+						table.insert(items, {
+							obj = ch,
+							texts = texts,
+							primary = texts[1],
+							x = pos.X + sz.X * 0.5,
+							y = pos.Y + sz.Y * 0.5,
+						})
+					end
+				end
+				scanWalk(ch, items)
+			end
+		end
+	end
+end
+
+local function scanVisibleLabels()
+	local now = os.clock()
+	if scanCache and (now - scanCacheT) < 0.12 then
+		return scanCache
+	end
+	local items = {}
+	scanWalk(playerGui, items)
+	scanCache, scanCacheT = items, os.clock()
+	return items
+end
+
+local function findButtonStrict(items, exactWords, fallbackKeywords, excludeWords, maxLen)
+	if exactWords and #exactWords > 0 then
+		for _, it in ipairs(items) do
+			if textMatchesExact(it.texts, exactWords) then
+				local btn = findEnclosingButton(it.obj, it.x, it.y)
+				if btn then return btn, it end
+			end
+		end
+	end
+
+	if fallbackKeywords and #fallbackKeywords > 0 then
+		for _, it in ipairs(items) do
+			local blocked = excludeWords and textMatchesAny(it.texts, excludeWords)
+			if not blocked then
+				local ok, matchedRaw = textMatchesAny(it.texts, fallbackKeywords)
+				if ok and ((not maxLen) or (#matchedRaw <= maxLen)) then
+					local btn = findEnclosingButton(it.obj, it.x, it.y)
+					if btn then return btn, it end
+				end
+			end
+		end
+	end
+
+	return nil, nil
+end
+
+local function findButtonByKeywords(items, keywords)
+	return findButtonStrict(items, nil, keywords, nil, nil)
+end
+
+local function findRerollButton(items)
+	return findButtonStrict(
+		items,
+		{ "reroll", "quay lại" },
+		{ "reroll", "quay lại" },
+		{ "chance", "cube", "odds", "next", "tỉ lệ", "tỷ lệ", "khối", "auto" },
+		20
+	)
+end
+
+local function findConvertButton(items)
+	return findButtonStrict(
+		items,
+		{ "convert", "chuyển đổi", "transfer" },
+		{ "convert", "chuyển đổi", "transfer" },
+		{ "chance", "tỉ lệ", "tỷ lệ", "stat token" },
+		20
+	)
+end
+
+local function findConfirmButton(items)
+	return findButtonStrict(
+		items,
+		{ "confirm", "xác nhận", "yes", "đồng ý" },
+		{ "confirm", "xác nhận" },
+		{ "bạn có chắc", "are you sure", "convert to a stat token" },
+		18
+	)
+end
+
+-- ==================== NHẬN DIỆN TRẠNG THÁI NÚT LỌC ====================
+local function isColorVisuallyActive(c)
+	if typeof(c) ~= "Color3" then return false end
+	local mx = math.max(c.R, c.G, c.B)
+	local mn = math.min(c.R, c.G, c.B)
+	return mx >= 0.36 and (mx - mn) >= 0.16
+end
+
+local function isGradientActive(grad)
+	if not grad or not grad.Enabled then return false end
+	local hasOpaque = false
+	if grad.Transparency and #grad.Transparency.Keypoints > 0 then
+		for _, kp in ipairs(grad.Transparency.Keypoints) do
+			if kp.Value < 0.85 then
+				hasOpaque = true
+				break
+			end
+		end
+	else
+		hasOpaque = true
+	end
+	if not hasOpaque then return false end
+
+	if grad.Color and #grad.Color.Keypoints > 0 then
+		for _, kp in ipairs(grad.Color.Keypoints) do
+			if isColorVisuallyActive(kp.Value) then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+local function isFilterOptionActive(btn)
+	if not btn then return false end
+	if btn:IsA("GuiObject") and btn.BackgroundTransparency < 0.85 then
+		if isColorVisuallyActive(btn.BackgroundColor3) then
+			return true
+		end
+		if isGradientActive(btn:FindFirstChildOfClass("UIGradient")) then
+			return true
+		end
+	end
+
+	local bw, bh = btn.AbsoluteSize.X, btn.AbsoluteSize.Y
+	local function checkChildBg(parent)
+		for _, ch in ipairs(parent:GetChildren()) do
+			if (ch:IsA("Frame") or ch:IsA("CanvasGroup")) and ch.Visible and ch.BackgroundTransparency < 0.85 then
+				local cw, chh = ch.AbsoluteSize.X, ch.AbsoluteSize.Y
+				if cw >= bw * 0.6 and chh >= bh * 0.6 then
+					if isColorVisuallyActive(ch.BackgroundColor3) then
+						return true
+					end
+					if isGradientActive(ch:FindFirstChildOfClass("UIGradient")) then
+						return true
+					end
+				end
+			end
+		end
+		return false
+	end
+
+	if checkChildBg(btn) then return true end
+	for _, ch in ipairs(btn:GetChildren()) do
+		if (ch:IsA("Frame") or ch:IsA("CanvasGroup")) and ch.Visible and checkChildBg(ch) then
+			return true
+		end
+	end
+
+	return false
+end
+
+local function waitUntil(conditionFn, timeoutSec, stepSec)
+	local deadline = os.clock() + (timeoutSec or 1.5)
+	local interval = stepSec or 0.18
+	while os.clock() < deadline do
+		local res = conditionFn()
+		if res then return res end
+		task.wait(interval)
+	end
+	return conditionFn()
+end
+
+-- ==================== CHẾ ĐỘ NO-TOUCH ====================
+local function countEventConns(btn, evName)
+	if type(getconnections) ~= "function" or not btn then return 0, nil end
+	local ok, conns = pcall(function()
+		return getconnections(btn[evName])
+	end)
+	if not ok or type(conns) ~= "table" then return 0, nil end
+	local valid = {}
+	for _, conn in ipairs(conns) do
+		if conn.Enabled ~= false then
+			table.insert(valid, conn)
+		end
+	end
+	return #valid, valid
+end
+
+local function scoreButtonConnections(btn)
+	local score = 0
+	if countEventConns(btn, "Activated") > 0 then score = score + 100 end
+	if countEventConns(btn, "MouseButton1Click") > 0 then score = score + 80 end
+	if countEventConns(btn, "MouseButton1Down") > 0 or countEventConns(btn, "MouseButton1Up") > 0 then
+		score = score + 40
+	end
+	if countEventConns(btn, "InputBegan") > 0 or countEventConns(btn, "InputEnded") > 0 then
+		score = score + 20
+	end
+	return score
+end
+
+local function describeButtonConns(btn)
+	if not btn then return "0" end
+	local parts = {}
+	if countEventConns(btn, "Activated") > 0 then table.insert(parts, "Act") end
+	if countEventConns(btn, "MouseButton1Click") > 0 then table.insert(parts, "Clk") end
+	if countEventConns(btn, "MouseButton1Down") > 0 or countEventConns(btn, "MouseButton1Up") > 0 then
+		table.insert(parts, "D/U")
+	end
+	if countEventConns(btn, "InputBegan") > 0 then table.insert(parts, "IB") end
+	if countEventConns(btn, "InputEnded") > 0 then table.insert(parts, "IE") end
+	return (#parts > 0) and table.concat(parts, "+") or "0"
+end
+
+local function collectButtonCandidates(targetObj, maxW, maxH)
+	if not targetObj or not targetObj.Parent then return {} end
+	local wLimit = math.max(maxW or 420, (targetObj:IsA("GuiButton") and targetObj.AbsoluteSize.X + 2) or 0)
+	local hLimit = math.max(maxH or 280, (targetObj:IsA("GuiButton") and targetObj.AbsoluteSize.Y + 2) or 0)
+	local targetArea = targetObj:IsA("GuiObject") and (targetObj.AbsoluteSize.X * targetObj.AbsoluteSize.Y) or 0
+	local targetIsClose = targetObj:IsA("GuiButton") and isCloseLikeButton(targetObj)
+	local candidates = {}
+	local seen = {}
+
+	local function isSubActionButtonName(btn)
+		local n = string.lower(btn.Name)
+		return string.find(n, "lock", 1, true)
+			or string.find(n, "fav", 1, true)
+			or string.find(n, "sell", 1, true)
+			or string.find(n, "delete", 1, true)
+			or string.find(n, "info", 1, true)
+	end
+
+	local function addCandidate(btn, requireMinRatio)
+		if not btn or seen[btn] or (not btn:IsA("GuiButton")) then return end
+		if not isHierarchyVisible(btn) then return end
+		if (not targetIsClose) and (isCloseLikeButton(btn) or isSubActionButtonName(btn)) then return end
+		local sz = btn.AbsoluteSize
+		if sz.X < 10 or sz.Y < 10 or sz.X > wLimit or sz.Y > hLimit then return end
+		local area = sz.X * sz.Y
+		if requireMinRatio and targetArea > 0 and area < targetArea * 0.45 then return end
+		seen[btn] = true
+		table.insert(candidates, {
+			btn = btn,
+			score = scoreButtonConnections(btn),
+			area = area,
+		})
+	end
+
+	local cur = targetObj
+	for _ = 1, 8 do
+		if not cur or cur == playerGui or cur == CoreGui then break end
+		if cur:IsA("GuiButton") then
+			addCandidate(cur, false)
+		end
+		cur = cur.Parent
+	end
+
+	if targetObj:IsA("GuiObject") then
+		for _, d in ipairs(targetObj:GetDescendants()) do
+			if d:IsA("GuiButton") and not seen[d] then
+				addCandidate(d, true)
+			end
+		end
+	end
+
+	if targetObj:IsA("GuiObject") then
+		local pos = targetObj.AbsolutePosition
+		local sz = targetObj.AbsoluteSize
+		local cx = pos.X + sz.X * 0.5
+		local cy = pos.Y + sz.Y * 0.5
+		local scope = targetObj.Parent
+		for _ = 1, 2 do
+			if not scope or scope == playerGui or scope == CoreGui then break end
+			if not scope:IsA("ScrollingFrame") then
+				for _, d in ipairs(scope:GetDescendants()) do
+					if d:IsA("GuiButton") and not seen[d] then
+						local dp, ds = d.AbsolutePosition, d.AbsoluteSize
+						if cx >= dp.X and cx <= dp.X + ds.X and cy >= dp.Y and cy <= dp.Y + ds.Y then
+							addCandidate(d, false)
+						end
+					end
+				end
+			end
+			scope = scope.Parent
+		end
+	end
+
+	table.sort(candidates, function(a, b)
+		if a.score ~= b.score then
+			return a.score > b.score
+		end
+		local aFull = targetArea > 0 and (a.area >= targetArea * 0.70)
+		local bFull = targetArea > 0 and (b.area >= targetArea * 0.70)
+		if aFull ~= bFull then
+			return aFull
+		end
+		return math.abs(a.area - targetArea) < math.abs(b.area - targetArea)
+	end)
+
+	local out = {}
+	for _, c in ipairs(candidates) do
+		table.insert(out, c.btn)
+	end
+	return out
+end
+
+local function findRealButtonNoTouch(targetObj, maxW, maxH)
+	local cands = collectButtonCandidates(targetObj, maxW, maxH)
+	if #cands > 0 then
+		return cands[1]
+	end
 	return (targetObj and targetObj:IsA("GuiButton")) and targetObj or nil
 end
 
