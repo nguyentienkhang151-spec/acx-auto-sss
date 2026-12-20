@@ -1,3 +1,24 @@
+-- [KHUNG BAT LOI] Hien chu "dang nap" ngay khi script bat dau chay; neu loi se hien tren man hinh + copy vao clipboard
+local __function_ok = pcall(function()
+	local pgx = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
+	local g = Instance.new("ScreenGui")
+	g.Name = "ACX_LOADING"
+	g.ResetOnSpawn = false
+	g.DisplayOrder = 999
+	local par = pgx
+	if type(gethui) == "function" then local ok, h = pcall(gethui); if ok and h then par = h end end
+	g.Parent = par
+	local l = Instance.new("TextLabel")
+	l.Size = UDim2.new(0, 220, 0, 26)
+	l.Position = UDim2.new(0, 60, 0, 40)
+	l.BackgroundColor3 = Color3.fromRGB(21, 128, 61)
+	l.TextColor3 = Color3.new(1, 1, 1)
+	l.TextSize = 13
+	l.Text = "v6.4 dang nap..."
+	l.Parent = g
+	task.delay(5, function() pcall(function() g:Destroy() end) end)
+end)
+local __ok, __err = xpcall(function()
 --ĐÂY LÀ MỘT PHẦN MỀM TỰ ĐỘNG HOÁ KO LIÊN QUAN BẤT CỨ J ĐẾN HACK
 
 -- AUTO STAT REROLL & TRANSFER -(Luau)
@@ -391,657 +412,6 @@ local function findButtonStrict(items, exactWords, fallbackKeywords, excludeWord
 				local btn = findEnclosingButton(it.obj, it.x, it.y)
 				if btn then return btn, it end
 			end
-		end
-	end
-
-	if fallbackKeywords and #fallbackKeywords > 0 then
-		for _, it in ipairs(items) do
-			local blocked = excludeWords and textMatchesAny(it.texts, excludeWords)
-			if not blocked then
-				local ok, matchedRaw = textMatchesAny(it.texts, fallbackKeywords)
-				if ok and ((not maxLen) or (#matchedRaw <= maxLen)) then
-					local btn = findEnclosingButton(it.obj, it.x, it.y)
-					if btn then return btn, it end
-				end
-			end
-		end
-	end
-
-	return nil, nil
-end
-
-local function findButtonByKeywords(items, keywords)
-	return findButtonStrict(items, nil, keywords, nil, nil)
-end
-
-local function findRerollButton(items)
-	return findButtonStrict(
-		items,
-		{ "reroll", "quay lại" },
-		{ "reroll", "quay lại" },
-		{ "chance", "cube", "odds", "next", "tỉ lệ", "tỷ lệ", "khối", "auto" },
-		20
-	)
-end
-
-local function findConvertButton(items)
-	return findButtonStrict(
-		items,
-		{ "convert", "chuyển đổi", "transfer" },
-		{ "convert", "chuyển đổi", "transfer" },
-		{ "chance", "tỉ lệ", "tỷ lệ", "stat token" },
-		20
-	)
-end
-
-local function findConfirmButton(items)
-	return findButtonStrict(
-		items,
-		{ "confirm", "xác nhận", "yes", "đồng ý" },
-		{ "confirm", "xác nhận" },
-		{ "bạn có chắc", "are you sure", "convert to a stat token" },
-		18
-	)
-end
-
--- ==================== NHẬN DIỆN TRẠNG THÁI NÚT LỌC ====================
-local function isColorVisuallyActive(c)
-	if typeof(c) ~= "Color3" then return false end
-	local mx = math.max(c.R, c.G, c.B)
-	local mn = math.min(c.R, c.G, c.B)
-	return mx >= 0.36 and (mx - mn) >= 0.16
-end
-
-local function isGradientActive(grad)
-	if not grad or not grad.Enabled then return false end
-	local hasOpaque = false
-	if grad.Transparency and #grad.Transparency.Keypoints > 0 then
-		for _, kp in ipairs(grad.Transparency.Keypoints) do
-			if kp.Value < 0.85 then
-				hasOpaque = true
-				break
-			end
-		end
-	else
-		hasOpaque = true
-	end
-	if not hasOpaque then return false end
-
-	if grad.Color and #grad.Color.Keypoints > 0 then
-		for _, kp in ipairs(grad.Color.Keypoints) do
-			if isColorVisuallyActive(kp.Value) then
-				return true
-			end
-		end
-	end
-	return false
-end
-
-local function isFilterOptionActive(btn)
-	if not btn then return false end
-	if btn:IsA("GuiObject") and btn.BackgroundTransparency < 0.85 then
-		if isColorVisuallyActive(btn.BackgroundColor3) then
-			return true
-		end
-		if isGradientActive(btn:FindFirstChildOfClass("UIGradient")) then
-			return true
-		end
-	end
-
-	local bw, bh = btn.AbsoluteSize.X, btn.AbsoluteSize.Y
-	local function checkChildBg(parent)
-		for _, ch in ipairs(parent:GetChildren()) do
-			if (ch:IsA("Frame") or ch:IsA("CanvasGroup")) and ch.Visible and ch.BackgroundTransparency < 0.85 then
-				local cw, chh = ch.AbsoluteSize.X, ch.AbsoluteSize.Y
-				if cw >= bw * 0.6 and chh >= bh * 0.6 then
-					if isColorVisuallyActive(ch.BackgroundColor3) then
-						return true
-					end
-					if isGradientActive(ch:FindFirstChildOfClass("UIGradient")) then
-						return true
-					end
-				end
-			end
-		end
-		return false
-	end
-
-	if checkChildBg(btn) then return true end
-	for _, ch in ipairs(btn:GetChildren()) do
-		if (ch:IsA("Frame") or ch:IsA("CanvasGroup")) and ch.Visible and checkChildBg(ch) then
-			return true
-		end
-	end
-
-	return false
-end
-
-local function waitUntil(conditionFn, timeoutSec, stepSec)
-	local deadline = os.clock() + (timeoutSec or 1.5)
-	local interval = stepSec or 0.18
-	while os.clock() < deadline do
-		local res = conditionFn()
-		if res then return res end
-		task.wait(interval)
-	end
-	return conditionFn()
-end
-
--- ==================== CHẾ ĐỘ NO-TOUCH ====================
-local function countEventConns(btn, evName)
-	if type(getconnections) ~= "function" or not btn then return 0, nil end
-	local ok, conns = pcall(function()
-		return getconnections(btn[evName])
-	end)
-	if not ok or type(conns) ~= "table" then return 0, nil end
-	local valid = {}
-	for _, conn in ipairs(conns) do
-		if conn.Enabled ~= false then
-			table.insert(valid, conn)
-		end
-	end
-	return #valid, valid
-end
-
-local function scoreButtonConnections(btn)
-	local score = 0
-	if countEventConns(btn, "Activated") > 0 then score = score + 100 end
-	if countEventConns(btn, "MouseButton1Click") > 0 then score = score + 80 end
-	if countEventConns(btn, "MouseButton1Down") > 0 or countEventConns(btn, "MouseButton1Up") > 0 then
-		score = score + 40
-	end
-	if countEventConns(btn, "InputBegan") > 0 or countEventConns(btn, "InputEnded") > 0 then
-		score = score + 20
-	end
-	return score
-end
-
-local function describeButtonConns(btn)
-	if not btn then return "0" end
-	local parts = {}
-	if countEventConns(btn, "Activated") > 0 then table.insert(parts, "Act") end
-	if countEventConns(btn, "MouseButton1Click") > 0 then table.insert(parts, "Clk") end
-	if countEventConns(btn, "MouseButton1Down") > 0 or countEventConns(btn, "MouseButton1Up") > 0 then
-		table.insert(parts, "D/U")
-	end
-	if countEventConns(btn, "InputBegan") > 0 then table.insert(parts, "IB") end
-	if countEventConns(btn, "InputEnded") > 0 then table.insert(parts, "IE") end
-	return (#parts > 0) and table.concat(parts, "+") or "0"
-end
-
-local function collectButtonCandidates(targetObj, maxW, maxH)
-	if not targetObj or not targetObj.Parent then return {} end
-	local wLimit = math.max(maxW or 420, (targetObj:IsA("GuiButton") and targetObj.AbsoluteSize.X + 2) or 0)
-	local hLimit = math.max(maxH or 280, (targetObj:IsA("GuiButton") and targetObj.AbsoluteSize.Y + 2) or 0)
-	local targetArea = targetObj:IsA("GuiObject") and (targetObj.AbsoluteSize.X * targetObj.AbsoluteSize.Y) or 0
-	local targetIsClose = targetObj:IsA("GuiButton") and isCloseLikeButton(targetObj)
-	local candidates = {}
-	local seen = {}
-
-	local function isSubActionButtonName(btn)
-		local n = string.lower(btn.Name)
-		return string.find(n, "lock", 1, true)
-			or string.find(n, "fav", 1, true)
-			or string.find(n, "sell", 1, true)
-			or string.find(n, "delete", 1, true)
-			or string.find(n, "info", 1, true)
-	end
-
-	local function addCandidate(btn, requireMinRatio)
-		if not btn or seen[btn] or (not btn:IsA("GuiButton")) then return end
-		if not isHierarchyVisible(btn) then return end
-		if (not targetIsClose) and (isCloseLikeButton(btn) or isSubActionButtonName(btn)) then return end
-		local sz = btn.AbsoluteSize
-		if sz.X < 10 or sz.Y < 10 or sz.X > wLimit or sz.Y > hLimit then return end
-		local area = sz.X * sz.Y
-		if requireMinRatio and targetArea > 0 and area < targetArea * 0.45 then return end
-		seen[btn] = true
-		table.insert(candidates, {
-			btn = btn,
-			score = scoreButtonConnections(btn),
-			area = area,
-		})
-	end
-
-	local cur = targetObj
-	for _ = 1, 8 do
-		if not cur or cur == playerGui or cur == CoreGui then break end
-		if cur:IsA("GuiButton") then
-			addCandidate(cur, false)
-		end
-		cur = cur.Parent
-	end
-
-	if targetObj:IsA("GuiObject") then
-		for _, d in ipairs(targetObj:GetDescendants()) do
-			if d:IsA("GuiButton") and not seen[d] then
-				addCandidate(d, true)
-			end
-		end
-	end
-
-	if targetObj:IsA("GuiObject") then
-		local pos = targetObj.AbsolutePosition
-		local sz = targetObj.AbsoluteSize
-		local cx = pos.X + sz.X * 0.5
-		local cy = pos.Y + sz.Y * 0.5
-		local scope = targetObj.Parent
-		for _ = 1, 2 do
-			if not scope or scope == playerGui or scope == CoreGui then break end
-			if not scope:IsA("ScrollingFrame") then
-				for _, d in ipairs(scope:GetDescendants()) do
-					if d:IsA("GuiButton") and not seen[d] then
-						local dp, ds = d.AbsolutePosition, d.AbsoluteSize
-						if cx >= dp.X and cx <= dp.X + ds.X and cy >= dp.Y and cy <= dp.Y + ds.Y then
-							addCandidate(d, false)
-						end
-					end
-				end
-			end
-			scope = scope.Parent
-		end
-	end
-
-	table.sort(candidates, function(a, b)
-		if a.score ~= b.score then
-			return a.score > b.score
-		end
-		local aFull = targetArea > 0 and (a.area >= targetArea * 0.70)
-		local bFull = targetArea > 0 and (b.area >= targetArea * 0.70)
-		if aFull ~= bFull then
-			return aFull
-		end
-		return math.abs(a.area - targetArea) < math.abs(b.area - targetArea)
-	end)
-
-	local out = {}
-	for _, c in ipairs(candidates) do
-		table.insert(out, c.btn)
-	end
-	return out
-end
-
-local function findRealButtonNoTouch(targetObj, maxW, maxH)
-	local cands = collectButtonCandidates(targetObj, maxW, maxH)
-	if #cands > 0 then
-		return cands[1]
-	end
-	return (targetObj and targetObj:IsA("GuiButton")) and targetObj or nil
-end
-
-local function logSlotStructure(slotObj)
-	if not slotObj then return end
-	local lines = {}
-	table.insert(lines, string.format("Gốc: %s(%s) %dx%d conn=%s",
-		slotObj.Name,
-		slotObj.ClassName,
-		math.floor(slotObj.AbsoluteSize.X),
-		math.floor(slotObj.AbsoluteSize.Y),
-		describeButtonConns(slotObj)
-	))
-	local cur = slotObj.Parent
-	for _ = 1, 5 do
-		if not cur or cur == playerGui or cur == CoreGui then break end
-		if cur:IsA("GuiObject") then
-			table.insert(lines, string.format("  ^ %s(%s) %dx%d c=%s",
-				cur.Name,
-				cur.ClassName,
-				math.floor(cur.AbsoluteSize.X),
-				math.floor(cur.AbsoluteSize.Y),
-				describeButtonConns(cur)
-			))
-		end
-		cur = cur.Parent
-	end
-	addLog(table.concat(lines, " | "))
-end
-
-local function fireEventConns(btn, evName, seenFn, extraArg1, extraArg2)
-	local n, conns = countEventConns() then
-					local texts = getObjTexts(ch)
-					if #texts > 0 then
-						local pos = ch.AbsolutePosition
-						local sz = ch.AbsoluteSize
-						table.insert(items, {
-							obj = ch,
-							texts = texts,
-							primary = texts[1],
-							x = pos.X + sz.X * 0.5,
-							y = pos.Y + sz.Y * 0.5,
-						})
-					end
-				end
-				scanWalk(ch, items)
-			end
-		end
-	end
-end
-
-local function scanVisibleLabels()
-	local now = os.clock()
-	if scanCache and (now - scanCacheT) < 0.12 then
-		return scanCache
-	end
-	local items = {}
-	scanWalk(playerGui, items)
-	scanCache, scanCacheT = items, os.clock()
-	return items
-end
-
-local function findButtonStrict(items, exactWords, fallbackKeywords, excludeWords, maxLen)
-	if exactWords and #exactWords > 0 then
-		for _, it in ipairs(items) do
-			if textMatchesExact(it.texts, exactWords) then
-				local btn = findEnclosingButton(it.obj, it.x, it.y)
-				if btn then return btn, it end
-			end
-		end
-	end
-
-	if fallbackKeywords and #fallbackKeywords > 0 then
-		for _, it in ipairs(items) do
-			local blocked = excludeWords and textMatchesAny(it.texts, excludeWords)
-			if not blocked then
-				local ok, matchedRaw = textMatchesAny(it.texts, fallbackKeywords)
-				if ok and ((not maxLen) or (#matchedRaw <= maxLen)) then
-					local btn = findEnclosingButton(it.obj, it.x, it.y)
-					if btn then return btn, it end
-				end
-			end
-		end
-	end
-
-	return nil, nil
-end
-
-local function findButtonByKeywords(items, keywords)
-	return findButtonStrict(items, nil, keywords, nil, nil)
-end
-
-local function findRerollButton(items)
-	return findButtonStrict(
-		items,
-		{ "reroll", "quay lại" },
-		{ "reroll", "quay lại" },
-		{ "chance", "cube", "odds", "next", "tỉ lệ", "tỷ lệ", "khối", "auto" },
-		20
-	)
-end
-
-local function findConvertButton(items)
-	return findButtonStrict(
-		items,
-		{ "convert", "chuyển đổi", "transfer" },
-		{ "convert", "chuyển đổi", "transfer" },
-		{ "chance", "tỉ lệ", "tỷ lệ", "stat token" },
-		20
-	)
-end
-
-local function findConfirmButton(items)
-	return findButtonStrict(
-		items,
-		{ "confirm", "xác nhận", "yes", "đồng ý" },
-		{ "confirm", "xác nhận" },
-		{ "bạn có chắc", "are you sure", "convert to a stat token" },
-		18
-	)
-end
-
--- ==================== NHẬN DIỆN TRẠNG THÁI NÚT LỌC ====================
-local function isColorVisuallyActive(c)
-	if typeof(c) ~= "Color3" then return false end
-	local mx = math.max(c.R, c.G, c.B)
-	local mn = math.min(c.R, c.G, c.B)
-	return mx >= 0.36 and (mx - mn) >= 0.16
-end
-
-local function isGradientActive(grad)
-	if not grad or not grad.Enabled then return false end
-	local hasOpaque = false
-	if grad.Transparency and #grad.Transparency.Keypoints > 0 then
-		for _, kp in ipairs(grad.Transparency.Keypoints) do
-			if kp.Value < 0.85 then
-				hasOpaque = true
-				break
-			end
-		end
-	else
-		hasOpaque = true
-	end
-	if not hasOpaque then return false end
-
-	if grad.Color and #grad.Color.Keypoints > 0 then
-		for _, kp in ipairs(grad.Color.Keypoints) do
-			if isColorVisuallyActive(kp.Value) then
-				return true
-			end
-		end
-	end
-	return false
-end
-
-local function isFilterOptionActive(btn)
-	if not btn then return false end
-	if btn:IsA("GuiObject") and btn.BackgroundTransparency < 0.85 then
-		if isColorVisuallyActive(btn.BackgroundColor3) then
-			return true
-		end
-		if isGradientActive(btn:FindFirstChildOfClass("UIGradient")) then
-			return true
-		end
-	end
-
-	local bw, bh = btn.AbsoluteSize.X, btn.AbsoluteSize.Y
-	local function checkChildBg(parent)
-		for _, ch in ipairs(parent:GetChildren()) do
-			if (ch:IsA("Frame") or ch:IsA("CanvasGroup")) and ch.Visible and ch.BackgroundTransparency < 0.85 then
-				local cw, chh = ch.AbsoluteSize.X, ch.AbsoluteSize.Y
-				if cw >= bw * 0.6 and chh >= bh * 0.6 then
-					if isColorVisuallyActive(ch.BackgroundColor3) then
-						return true
-					end
-					if isGradientActive(ch:FindFirstChildOfClass("UIGradient")) then
-						return true
-					end
-				end
-			end
-		end
-		return false
-	end
-
-	if checkChildBg(btn) then return true end
-	for _, ch in ipairs(btn:GetChildren()) do
-		if (ch:IsA("Frame") or ch:IsA("CanvasGroup")) and ch.Visible and checkChildBg(ch) then
-			return true
-		end
-	end
-
-	return false
-end
-
-local function waitUntil(conditionFn, timeoutSec, stepSec)
-	local deadline = os.clock() + (timeoutSec or 1.5)
-	local interval = stepSec or 0.18
-	while os.clock() < deadline do
-		local res = conditionFn()
-		if res then return res end
-		task.wait(interval)
-	end
-	return conditionFn()
-end
-
--- ==================== CHẾ ĐỘ NO-TOUCH ====================
-local function countEventConns(btn, evName)
-	if type(getconnections) ~= "function" or not btn then return 0, nil end
-	local ok, conns = pcall(function()
-		return getconnections(btn[evName])
-	end)
-	if not ok or type(conns) ~= "table" then return 0, nil end
-	local valid = {}
-	for _, conn in ipairs(conns) do
-		if conn.Enabled ~= false then
-			table.insert(valid, conn)
-		end
-	end
-	return #valid, valid
-end
-
-local function scoreButtonConnections(btn)
-	local score = 0
-	if countEventConns(btn, "Activated") > 0 then score = score + 100 end
-	if countEventConns(btn, "MouseButton1Click") > 0 then score = score + 80 end
-	if countEventConns(btn, "MouseButton1Down") > 0 or countEventConns(btn, "MouseButton1Up") > 0 then
-		score = score + 40
-	end
-	if countEventConns(btn, "InputBegan") > 0 or countEventConns(btn, "InputEnded") > 0 then
-		score = score + 20
-	end
-	return score
-end
-
-local function describeButtonConns(btn)
-	if not btn then return "0" end
-	local parts = {}
-	if countEventConns(btn, "Activated") > 0 then table.insert(parts, "Act") end
-	if countEventConns(btn, "MouseButton1Click") > 0 then table.insert(parts, "Clk") end
-	if countEventConns(btn, "MouseButton1Down") > 0 or countEventConns(btn, "MouseButton1Up") > 0 then
-		table.insert(parts, "D/U")
-	end
-	if countEventConns(btn, "InputBegan") > 0 then table.insert(parts, "IB") end
-	if countEventConns(btn, "InputEnded") > 0 then table.insert(parts, "IE") end
-	return (#parts > 0) and table.concat(parts, "+") or "0"
-end
-
-local function collectButtonCandidates(targetObj, maxW, maxH)
-	if not targetObj or not targetObj.Parent then return {} end
-	local wLimit = math.max(maxW or 420, (targetObj:IsA("GuiButton") and targetObj.AbsoluteSize.X + 2) or 0)
-	local hLimit = math.max(maxH or 280, (targetObj:IsA("GuiButton") and targetObj.AbsoluteSize.Y + 2) or 0)
-	local targetArea = targetObj:IsA("GuiObject") and (targetObj.AbsoluteSize.X * targetObj.AbsoluteSize.Y) or 0
-	local targetIsClose = targetObj:IsA("GuiButton") and isCloseLikeButton(targetObj)
-	local candidates = {}
-	local seen = {}
-
-	local function isSubActionButtonName(btn)
-		local n = string.lower(btn.Name)
-		return string.find(n, "lock", 1, true)
-			or string.find(n, "fav", 1, true)
-			or string.find(n, "sell", 1, true)
-			or string.find(n, "delete", 1, true)
-			or string.find(n, "info", 1, true)
-	end
-
-	local function addCandidate(btn, requireMinRatio)
-		if not btn or seen[btn] or (not btn:IsA("GuiButton")) then return end
-		if not isHierarchyVisible(btn) then return end
-		if (not targetIsClose) and (isCloseLikeButton(btn) or isSubActionButtonName(btn)) then return end
-		local sz = btn.AbsoluteSize
-		if sz.X < 10 or sz.Y < 10 or sz.X > wLimit or sz.Y > hLimit then return end
-		local area = sz.X * sz.Y
-		if requireMinRatio and targetArea > 0 and area < targetArea * 0.45 then return end
-		seen[btn] = true
-		table.insert(candidates, {
-			btn = btn,
-			score = scoreButtonConnections(btn),
-			area = area,
-		})
-	end
-
-	local cur = targetObj
-	for _ = 1, 8 do
-		if not cur or cur == playerGui or cur == CoreGui then break end
-		if cur:IsA("GuiButton") then
-			addCandidate(cur, false)
-		end
-		cur = cur.Parent
-	end
-
-	if targetObj:IsA("GuiObject") then
-		for _, d in ipairs(targetObj:GetDescendants()) do
-			if d:IsA("GuiButton") and not seen[d] then
-				addCandidate(d, true)
-			end
-		end
-	end
-
-	if targetObj:IsA("GuiObject") then
-		local pos = targetObj.AbsolutePosition
-		local sz = targetObj.AbsoluteSize
-		local cx = pos.X + sz.X * 0.5
-		local cy = pos.Y + sz.Y * 0.5
-		local scope = targetObj.Parent
-		for _ = 1, 2 do
-			if not scope or scope == playerGui or scope == CoreGui then break end
-			if not scope:IsA("ScrollingFrame") then
-				for _, d in ipairs(scope:GetDescendants()) do
-					if d:IsA("GuiButton") and not seen[d] then
-						local dp, ds = d.AbsolutePosition, d.AbsoluteSize
-						if cx >= dp.X and cx <= dp.X + ds.X and cy >= dp.Y and cy <= dp.Y + ds.Y then
-							addCandidate(d, false)
-						end
-					end
-				end
-			end
-			scope = scope.Parent
-		end
-	end
-
-	table.sort(candidates, function(a, b)
-		if a.score ~= b.score then
-			return a.score > b.score
-		end
-		local aFull = targetArea > 0 and (a.area >= targetArea * 0.70)
-		local bFull = targetArea > 0 and (b.area >= targetArea * 0.70)
-		if aFull ~= bFull then
-			return aFull
-		end
-		return math.abs(a.area - targetArea) < math.abs(b.area - targetArea)
-	end)
-
-	local out = {}
-	for _, c in ipairs(candidates) do
-		table.insert(out, c.btn)
-	end
-	return out
-end
-
-local function findRealButtonNoTouch(targetObj, maxW, maxH)
-	local cands = collectButtonCandidates(targetObj, maxW, maxH)
-	if #cands > 0 then
-		return cands[1]
-	end
-	return (targetObj and targetObj:IsA("GuiButton")) and targetObj or nil
-end
-
-local function logSlotStructure(slotObj)
-	if not slotObj then return end
-	local lines = {}
-	table.insert(lines, string.format("Gốc: %s(%s) %dx%d conn=%s",
-		slotObj.Name,
-		slotObj.ClassName,
-		math.floor(slotObj.AbsoluteSize.X),
-		math.floor(slotObj.AbsoluteSize.Y),
-		describeButtonConns(slotObj)
-	))
-	local cur = slotObj.Parent
-	for _ = 1, 5 do
-		if not cur or cur == playerGui or cur == CoreGui then break end
-		if cur:IsA("GuiObject") then
-			table.insert(lines, string.format("  ^ %s(%s) %dx%d c=%s",
-				cur.Name,
-				cur.ClassName,
-				math.floor(cur.AbsoluteSize.X),
-				math.floor(cur.AbsoluteSize.Y),
-				describeButtonConns(cur)
-			))
-		end
-		cur = cur.Parent
-	end
-	addLog(table.concat(lines, " | "))
-end
-
-local function fireEventConns(btn, evName, seenFn, extraArg1, extraArg2)
-	local n, conns = countEventConns(	end
 		end
 	end
 
@@ -3854,7 +3224,394 @@ local function fireAllSignalsOn(btn)
 	return any
 end
 
-local function stepTransferOnce()
+-- ==================== CHẾ ĐỘ ĐƯỜNG DẪN (v7 - NHẸ, KHÔNG QUÉT CHỮ) ====================
+-- Tìm nút thẳng theo path của game (StatFuse / collection / items / NotificationCenter).
+-- Nếu không thấy cấu trúc này (game cập nhật UI) thì tự quay về chế độ quét chữ cũ (Legacy).
+local PathMode = {}
+do
+	local PM = PathMode
+	PM.keepKey = nil
+	PM.tokKey = nil
+	PM.tabDone = false
+	PM.repick = 0
+
+	local ROWKEY = {
+		StatsDmg = "DMG", potency_stat = "DMG",
+		StatsSpa = "SPA", speed_stat = "SPA",
+		StatsRange = "RNG", range_stat = "RNG",
+	}
+	local ROWNAME = { DMG = "Damage", SPA = "SPA", RNG = "Range" }
+
+	local function G(path)
+		local cur = playerGui
+		for seg in string.gmatch(path, "[^/]+") do
+			cur = cur and cur:FindFirstChild(seg)
+			if not cur then return nil end
+		end
+		return cur
+	end
+	local function sub(root, path)
+		local cur = root
+		for seg in string.gmatch(path, "[^/]+") do
+			cur = cur and cur:FindFirstChild(seg)
+			if not cur then return nil end
+		end
+		return cur
+	end
+	local function T(o)
+		if o and (o:IsA("TextLabel") or o:IsA("TextButton")) then
+			return cleanLower(o.Text)
+		end
+		return ""
+	end
+	local function TU(o)
+		if o and (o:IsA("TextLabel") or o:IsA("TextButton")) then
+			return string.upper(stripRichText(o.Text or ""))
+		end
+		return ""
+	end
+
+	local function shown(o) return o ~= nil and isGuiVisible(o) end
+	local function fuseOpen() return shown(G("StatFuse/grid")) end
+	local function colOpen() return shown(G("collection/grid")) end
+	local function itemsOpen() return shown(G("items/ItemsWindow")) end
+	local function colFilterOpen() return shown(G("collection/FilterWindow/Window")) end
+	local function itemFilterOpen() return shown(G("items/ItemFilters/Window")) end
+
+	function PM.available()
+		return G("StatFuse/grid/RerollContent") ~= nil
+	end
+
+	local function RC() return G("StatFuse/grid/RerollContent") end
+
+	-- Bấm: signal NO-TOUCH -> bắn mọi signal -> Touch. verify() báo đã thành công.
+	local function press(btn, label, verify, t)
+		if (not btn) or (not btn.Parent) then return false end
+		t = t or 0.9
+		fireButtonNoTouch(btn)
+		if not verify then return true end
+		if waitUntil(verify, t, 0.1) then return true end
+		fireAllSignalsOn(btn)
+		if waitUntil(verify, t, 0.1) then return true end
+		if Touch.getVim() then
+			local ok = Touch.tapButton(btn, label or btn.Name, verify, true)
+			if ok then return true end
+		end
+		return verify() and true or false
+	end
+
+	local function sideEmpty(side)
+		local t = T(side and side:FindFirstChild("UnitName"))
+		return t == "" or string.find(t, "no unit", 1, true) ~= nil
+	end
+	local function gradeOf(side, row)
+		return TU(sub(side, row .. "/Card/Content/Grade/Squish/Grade/TextLabel"))
+	end
+	local function feeText()
+		return T(sub(RC(), "Center/Cost/Content/Text"))
+	end
+
+	-- Danh sách chip trong bảng lọc: {key=DMG/SPA/RNG, grade="SSS", btn=...}
+	local function chips(win)
+		local out = {}
+		for _, d in ipairs(win:GetDescendants()) do
+			if d:IsA("GuiButton") and d.Parent and d.Parent.Name == "Chips" then
+				local key = ROWKEY[d.Parent.Parent and d.Parent.Parent.Name or ""]
+				if key then table.insert(out, { key = key, grade = string.upper(d.Name), btn = d }) end
+			end
+		end
+		return out
+	end
+
+	local function applyFilter(side)
+		local win, resetName, label
+		if side == "KEEP" then
+			win = G("collection/FilterWindow/Window"); resetName = "Clear"; label = "KEEP"
+		else
+			win = G("items/ItemFilters/Window"); resetName = "Reset"; label = "SACRIFICE"
+		end
+		if not win then return false, "Không thấy bảng Filters (" .. label .. ")" end
+		local key = getActiveTransferKey()
+
+		local reset = sub(win, "Footer/Buttons/" .. resetName)
+		if reset then
+			addLog("Bấm " .. resetName .. " bộ lọc cũ (" .. label .. ")")
+			fireButtonNoTouch(reset)
+			task.wait(0.35)
+		end
+
+		if side == "KEEP" and cfg.requireTradeable then
+			local tb = findTradeableButton(win)
+			if tb then
+				local ok = toggleFilterNoTouch(tb, true, function() return isFilterOptionActive(tb) end)
+				addLog("Tradeable (KEEP): " .. (ok and "ĐÃ BẬT" or "CHƯA BẬT ĐƯỢC"))
+			else
+				addLog("Không tìm thấy nút Tradeable trong Filters (KEEP)")
+			end
+		end
+
+		local list = chips(win)
+		if #list == 0 then return false, "Không thấy ô Stat Grades (" .. label .. ")" end
+		local toggled, failed, onAfter = 0, 0, 0
+		for _, c in ipairs(list) do
+			local wantOn
+			if side == "KEEP" then
+				wantOn = (c.grade ~= "SSS")
+			else
+				wantOn = (c.grade == "SSS" and c.key == key)
+			end
+			if isFilterOptionActive(c.btn) ~= wantOn then
+				local ok = toggleFilterNoTouch(c.btn, wantOn, function() return isFilterOptionActive(c.btn) end)
+				if ok then toggled = toggled + 1 else failed = failed + 1 end
+			end
+			if isFilterOptionActive(c.btn) then onAfter = onAfter + 1 end
+		end
+		addLog(string.format("Stat Grades (%s%s): %d chip | bật %d | đổi %d%s", label,
+			side == "SACRIFICE" and (" - chỉ " .. key .. " SSS") or "", #list, onAfter, toggled,
+			failed > 0 and (" | lỗi " .. failed) or ""))
+
+		local apply = sub(win, "Footer/Buttons/Apply")
+		if not apply then return false, "Không thấy nút Apply (" .. label .. ")" end
+		local closed = press(apply, "Apply", function() return not shown(win) end, 1.6)
+		if not closed then return false, "Bấm Apply nhưng bảng lọc chưa đóng (" .. label .. ")" end
+		task.wait(0.45)
+		collectionFilteredOnce = true
+		if side == "KEEP" then
+			transferUnitFilterApplied = true
+			PM.keepKey = key .. (cfg.requireTradeable and "T" or "")
+		else
+			transferTokenFilterApplied = true
+			PM.tokKey = key
+		end
+		addLog("Đã Apply & đóng Filters (" .. label .. ")")
+		return true, "filtered"
+	end
+
+	-- Thẻ đầu tiên (trên->dưới, trái->phải) trong lưới
+	local function firstCard(root, pred)
+		local cards = {}
+		for _, d in ipairs(root:GetDescendants()) do
+			if d:IsA("GuiButton") and pred(d) and isGuiVisible(d) then
+				table.insert(cards, d)
+			end
+		end
+		table.sort(cards, function(a, b)
+			local ay, by = math.floor(a.AbsolutePosition.Y / 20), math.floor(b.AbsolutePosition.Y / 20)
+			if ay ~= by then return ay < by end
+			return a.AbsolutePosition.X < b.AbsolutePosition.X
+		end)
+		return cards[1], #cards
+	end
+
+	local function selectCard(card, verify)
+		local ok = press(card, "card", verify, 0.9)
+		return ok
+	end
+
+	local function itemGrade(rowName)
+		local right = sub(G("items/ItemsWindow"), "Right")
+		if not right then return "" end
+		for _, d in ipairs(right:GetDescendants()) do
+			if d.Name == rowName and d:IsA("GuiObject") then
+				local g = sub(d, "Top/Grade")
+				local tl = g and g:FindFirstChildWhichIsA("TextLabel", true)
+				if tl then return TU(tl) end
+			end
+		end
+		return ""
+	end
+
+	local function stepFuse()
+		local yes = findFusePrompt()
+		if not yes then return true, "prompt_gone" end
+		for attempt = 1, 3 do
+			addLog("Confirm Stat Fusion -> Fuse lần " .. attempt .. "/3")
+			local ok = press(yes, "Fuse", function() return findFusePrompt() == nil end, 1.4)
+			if ok then
+				collectionFilteredOnce = false
+				didClearRetry = { KEEP = false, SACRIFICE = false }
+				pickingSide = "KEEP"
+				lastTransferClickAt = 0
+				PM.repick = 0
+				addLog("Fuse hoàn tất: popup đã đóng")
+				return true, "fused"
+			end
+			yes = findFusePrompt() or yes
+			task.wait(0.4)
+		end
+		return false, "Fuse chưa hoàn tất: popup vẫn còn sau 3 lần thử"
+	end
+
+	local function stepItems()
+		local win = G("items/ItemsWindow")
+		if not PM.tabDone then
+			local tab = sub(win, "Tabs/StatTokens/Button")
+			if tab then
+				fireButtonNoTouch(tab)
+				task.wait(0.4)
+			end
+			PM.tabDone = true
+		end
+		local key = getActiveTransferKey()
+		if (not transferTokenFilterApplied) or PM.tokKey ~= key then
+			local fb = sub(win, "Filters/Button")
+			if not fb then return false, "Không thấy nút Filters của Items" end
+			addLog("Mở bộ lọc Token (SACRIFICE)")
+			if not press(fb, "Filters", itemFilterOpen, 1.4) then
+				return false, "Bấm Filters (Items) nhưng bảng lọc không mở"
+			end
+			return true, "opened_token_filter"
+		end
+		local grid = sub(win, "GridPanel/Clip/Grid")
+		if not grid then return false, "Không thấy lưới Items" end
+		local card, n = firstCard(grid, function(d) return d.Parent and d.Parent.Name == "Pop" end)
+		if not card then
+			return false, "Hết Stat Token " .. key .. " SSS (lưới trống)"
+		end
+		local rowName = ROWNAME[key]
+		addLog("Chọn token đầu tiên (" .. n .. " token)")
+		local function gradeOk() return itemGrade(rowName) == "SSS" end
+		selectCard(card, gradeOk)
+		if not gradeOk() then
+			waitUntil(gradeOk, 1.0, 0.15)
+		end
+		if not gradeOk() then
+			return false, "Token đầu không có " .. rowName .. " SSS (đọc '" .. itemGrade(rowName) .. "') - kiểm tra bộ lọc token"
+		end
+		local use = sub(win, "Right/Actions/UseAtStatTransfer/Button")
+		if not use then return false, "Không thấy nút Use của token" end
+		if not press(use, "Use", function() return not itemsOpen() end, 1.4) then
+			return false, "Bấm Use nhưng cửa sổ Items chưa đóng"
+		end
+		PM.tabDone = false
+		return true, "token_selected"
+	end
+
+	local function stepCollection()
+		local key = getActiveTransferKey()
+		local want = key .. (cfg.requireTradeable and "T" or "")
+		if (not transferUnitFilterApplied) or PM.keepKey ~= want then
+			local fb = G("collection/grid/Top/FilterButton")
+			if not fb then return false, "Không thấy nút Filters của Collection" end
+			addLog("Mở bộ lọc KEEP")
+			if not press(fb, "Filters", colFilterOpen, 1.4) then
+				return false, "Bấm Filters (Collection) nhưng bảng lọc không mở"
+			end
+			return true, "opened_keep_filter"
+		end
+		local frames = G("collection/grid/Frames")
+		if not frames then return false, "Không thấy lưới unit" end
+		if frames:IsA("ScrollingFrame") then
+			pcall(function() frames.CanvasPosition = Vector2.new(0, 0) end)
+			task.wait(0.15)
+		end
+		local card, n = firstCard(frames, function(d) return d.Name == "CollectionUnitFrame" end)
+		if not card then
+			return false, "Hết unit KEEP phù hợp bộ lọc"
+		end
+		addLog("Chọn unit đầu tiên (" .. n .. " unit)")
+		local selBtn = function()
+			return sub(G("collection/grid"), "OverviewHost/UnitOverview/Column/Buttons/Equip/Button")
+		end
+		local function ready()
+			local b = selBtn()
+			return b ~= nil and isGuiVisible(b)
+		end
+		selectCard(card, ready)
+		waitUntil(ready, 0.8, 0.12)
+		local sel = selBtn()
+		if not sel then return false, "Không thấy nút Select" end
+		if not press(sel, "Select", function() return not colOpen() end, 1.4) then
+			return false, "Bấm Select nhưng Collection chưa đóng"
+		end
+		return true, "keep_selected"
+	end
+
+	local function openSlot(side, opener, name)
+		local hit = sub(side, "Slot/Box/Hit")
+		if not hit then return false, "Không thấy ô " .. name end
+		if not press(hit, name, opener, 1.6) then
+			return false, "Bấm ô " .. name .. " nhưng cửa sổ chọn không mở"
+		end
+		return true
+	end
+
+	local function stepMain()
+		local keep = RC() and RC():FindFirstChild("Right")
+		local sac = RC() and RC():FindFirstChild("Left")
+		if (not keep) or (not sac) then return false, "Không đọc được Left/Right của Stat Transfer" end
+		local key = getActiveTransferKey()
+		local row = ROWNAME[key]
+
+		if sideEmpty(keep) then
+			addLog("KEEP trống -> mở Collection")
+			local ok, err = openSlot(keep, colOpen, "KEEP")
+			if not ok then return false, err end
+			return true, "opened_keep"
+		end
+		if gradeOf(keep, row) == "SSS" then
+			PM.repick = PM.repick + 1
+			if PM.repick > 3 then
+				return false, "Unit KEEP luôn đã SSS " .. row .. " sau nhiều lần chọn lại - kiểm tra bộ lọc KEEP"
+			end
+			addLog("Unit KEEP đã SSS " .. row .. " -> chọn unit khác")
+			local ok, err = openSlot(keep, colOpen, "KEEP")
+			if not ok then return false, err end
+			return true, "reopened_keep"
+		end
+		if sideEmpty(sac) then
+			addLog("SACRIFICE trống -> mở Items (Stat Token)")
+			local ok, err = openSlot(sac, itemsOpen, "SACRIFICE")
+			if not ok then return false, err end
+			return true, "opened_sacrifice"
+		end
+		local sacSub = T(sac:FindFirstChild("Sub"))
+		if not string.find(sacSub, "used up", 1, true) then
+			return false, "SACRIFICE không phải Stat Token (Sub='" .. sacSub .. "') - dừng để tránh mất unit"
+		end
+		if gradeOf(sac, row) ~= "SSS" then
+			return false, "Token ở SACRIFICE không có " .. row .. " SSS (đọc '" .. gradeOf(sac, row) .. "')"
+		end
+
+		PM.repick = 0
+		local function feeOn()
+			local c = feeText()
+			return c ~= "" and c ~= "0"
+		end
+		if not feeOn() then
+			local rowHit = sub(sac, row .. "/Card/Hit")
+			if not rowHit then return false, "Không thấy nút dòng " .. row end
+			addLog("Chọn dòng " .. row .. " ở SACRIFICE")
+			press(rowHit, row, feeOn, 1.4)
+		end
+		if not feeOn() then
+			return false, "Chọn dòng " .. row .. " nhưng phí Transfer vẫn là 0"
+		end
+		addLog("Phí Transfer: " .. feeText())
+
+		local tbtn = sub(RC(), "Footer/Transfer/Button")
+		if not tbtn then return false, "Không thấy nút Transfer" end
+		addLog("Bấm Transfer")
+		lastTransferClickAt = os.clock()
+		local got = press(tbtn, "Transfer", function() return findFusePrompt() ~= nil end, 3.5)
+		if not got then
+			return false, "Đã bấm Transfer nhưng không xuất hiện Confirm Stat Fusion"
+		end
+		return true, "confirm_popup"
+	end
+
+	function PM.step()
+		if findFusePrompt() then return stepFuse() end
+		if itemFilterOpen() then return applyFilter("SACRIFICE") end
+		if colFilterOpen() then return applyFilter("KEEP") end
+		if itemsOpen() then return stepItems() end
+		if colOpen() then return stepCollection() end
+		if fuseOpen() then return stepMain() end
+		return nil
+	end
+end
+
+local function stepTransferLegacy()
 	local items = scanVisibleLabels()
 
 	-- 1) Popup Confirm Stat Fusion: thử Fuse tối đa 3 lần, chỉ xác nhận xong khi popup đóng.
@@ -4151,6 +3908,19 @@ local function stepTransferOnce()
 	end
 
 	return false, "Hãy mở Stat Transfer hoặc Collection trước khi chạy"
+end
+
+local function stepTransferOnce()
+	if cfg.usePathMode ~= false and PathMode.available() then
+		local ok, a, b = pcall(PathMode.step)
+		if not ok then
+			addLog("Path mode lỗi: " .. tostring(a) .. " -> dùng chế độ quét chữ")
+			return stepTransferLegacy()
+		end
+		if a ~= nil then return a, b end
+		-- không nhận ra màn hình nào bằng path: thử chế độ quét chữ
+	end
+	return stepTransferLegacy()
 end
 
 -- ==================== TẠO UI NỔI TRONG GAME ====================
@@ -5385,3 +5155,32 @@ ui.btnToggleRun.MouseButton1Click:Connect(function()
 end)
 
 addLog("Đã tải bản chính v6.2 (Fix Worthiness đa clone + Touch Convert + Fix thẻ Sacrifice + lọc SACRIFICE chỉ bật 1 stat SSS).")
+
+end, function(e) return tostring(e) .. "\n" .. tostring(debug.traceback()) end)
+if not __ok then
+	pcall(function()
+		local msg = "LOI v6.4:\n" .. tostring(__err)
+		warn(msg)
+		print(msg)
+		if type(setclipboard) == "function" then pcall(setclipboard, msg) end
+		local g = Instance.new("ScreenGui")
+		g.Name = "ACX_ERROR"
+		g.ResetOnSpawn = false
+		g.DisplayOrder = 1000
+		local par = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
+		if type(gethui) == "function" then local ok, h = pcall(gethui); if ok and h then par = h end end
+		g.Parent = par
+		local l = Instance.new("TextLabel")
+		l.Size = UDim2.new(0, 520, 0, 260)
+		l.Position = UDim2.new(0, 60, 0, 40)
+		l.BackgroundColor3 = Color3.fromRGB(127, 29, 29)
+		l.TextColor3 = Color3.new(1, 1, 1)
+		l.TextSize = 12
+		l.Font = Enum.Font.Code
+		l.TextWrapped = true
+		l.TextXAlignment = Enum.TextXAlignment.Left
+		l.TextYAlignment = Enum.TextYAlignment.Top
+		l.Text = msg
+		l.Parent = g
+	end)
+end
