@@ -1,10 +1,10 @@
--- AUTO STAT REROLL & TRANSFER - ANIME CRUSADERS X (Luau)
--- Bản tổng hợp v6.2 (FIX QUÉT WORTHINESS ĐA CLONE + TOUCH CONVERT + FALLBACK SACRIFICE):
--- 1. Sửa dò/quét Worthiness (mở rộng getFiltersModalRoot EN/VN & scale nhỏ, quét đa nấc cuộn trong modalRoot, retry 1 lần, debug TextBox)
--- 2. Nút Convert bên tab CHẠY dùng Touch (VirtualInputManager, tự dò TOUCH/MOUSE + alt inset, dự phòng NO-TOUCH nếu thiếu VIM)
--- 3. Sửa dò nút thẻ Damage/SPA/Range bên Sacrifice (nới width/depth, chống ghi đè nil, hỗ trợ InputBegan + Touch fallback)
--- 4. Tab CHUYỂN dùng radio chọn 1 stat SSS duy nhất (DMG / SPA / RNG) -> Filters SACRIFICE chỉ bật đúng 1 ô SSS đó
--- 5. Giữ NO-TOUCH cho Filters/Reroll/Confirm/Transfer/Fuse; Touch riêng cho Collection (Slot #1 & Select), Convert và fallback dòng Sacrifice
+--ĐÂY LÀ MỘT PHẦN MỀM TỰ ĐỘNG HOÁ KO LIÊN QUAN BẤT CỨ J ĐẾN HACK
+
+-- AUTO STAT REROLL & TRANSFER - (Luau)
+-- Bản tổng hợp v6.3:
+-- 1. Sửa lỗi không bấm Fuse (mở rộng dò popup & nút Fuse cả GuiButton lẫn InputBegan Frame, NO-TOUCH + Touch fallback + xác nhận đóng popup)
+-- 2. Tab CHẠY: Nếu unit có SSS thì KHÔNG bấm Convert -> giữ unit và tự chuyển sang unit tiếp theo (tự bỏ qua unit SSS vừa giữ nếu % vẫn >= minPercent)
+-- 3. Tab CHUYỂN: Quét toàn bộ dòng SSS bên Sacrifice (1, 2 hoặc cả 3 dòng DMG/SPA/RNG), bấm chọn tất cả dòng SSS rồi Transfer -> Fuse luôn
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -63,11 +63,11 @@ local cfg = {
 	autoFilter = true,
 	autoTeleport = false,
 	touchForSelect = true,
-	touchForConvert = true, -- Dùng Touch riêng cho nút Convert (tab CHẠY)
+	touchForConvert = true,
 	targetDmg = true,
 	targetSpa = true,
 	targetRng = true,
-	-- Radio chọn 1 dòng SSS duy nhất cho tab CHUYỂN & lọc SACRIFICE
+	-- Radio chọn 1 dòng SSS duy nhất để lọc SACRIFICE trong Collection
 	transferDmg = false,
 	transferSpa = false,
 	transferRng = true,
@@ -121,6 +121,7 @@ local isTransferRunning = false
 local isCollapsed = false
 local rollCount = 0
 local switchCount = 0
+local keptCount = 0
 local transferCount = 0
 local currentFilterPhase = 2
 local collectionFilteredOnce = false
@@ -392,9 +393,9 @@ end
 local function findConvertButton(items)
 	return findButtonStrict(
 		items,
-		{ "convert", "chuyển đổi", "transfer" },
-		{ "convert", "chuyển đổi", "transfer" },
-		{ "chance", "tỉ lệ", "tỷ lệ", "stat token" },
+		{ "convert", "chuyển đổi" },
+		{ "convert", "chuyển đổi" },
+		{ "chance", "tỉ lệ", "tỷ lệ", "stat token", "stat transfer" },
 		20
 	)
 end
@@ -1040,7 +1041,7 @@ local function teleportToStatPad()
 	return true, nil
 end
 
--- ==================== LOGIC ĐỌC CHỈ SỐ (ĐÃ TỐI ƯU ĐA CLONE) ====================
+-- ==================== LOGIC ĐỌC CHỈ SỐ ====================
 local function getWorthinessPercent(items)
 	local cam = workspace.CurrentCamera
 	local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
@@ -1143,7 +1144,7 @@ local function detectSSSByStatLine(items)
 			table.insert(anchors, { key = "DMG", name = "Damage", y = it.y })
 		elseif textMatchesAny(it.texts, { "phạm vi", "pham vi", "range", "rng" }) then
 			table.insert(anchors, { key = "RNG", name = "Range", y = it.y })
-		elseif textMatchesAny(it.texts, { "speed" }) then
+		elseif textMatchesAny(it.texts, { "speed", "tốc độ", "toc do" }) then
 			table.insert(anchors, { key = "SPA", name = "SPA", y = it.y })
 		else
 			for _, t in ipairs(it.texts) do
@@ -1221,7 +1222,7 @@ local function buildSignature(items, pct, hasTarget)
 	return tostring(pct or "NA") .. "#" .. (hasTarget and "1" or "0") .. "#" .. table.concat(parts, "|")
 end
 
--- ==================== NHẬN DIỆN POPUP FILTERS & MÀN HÌNH (ĐÃ MỞ RỘNG EN/VN) ====================
+-- ==================== NHẬN DIỆN POPUP FILTERS & MÀN HÌNH ====================
 local function getFiltersModalRoot()
 	for _, inst in ipairs(playerGui:GetDescendants()) do
 		if (inst:IsA("TextButton") or inst:IsA("TextLabel")) and isGuiVisible(inst) and inst.TextTransparency < 0.95 then
@@ -1477,12 +1478,63 @@ local function triggerTransferBoxOpenNoTouch(items, side)
 	return false
 end
 
+-- ==================== DÒ & BẤM POPUP FUSE (FIX LỖI KHÔNG NHẤN FUSE) ====================
+local function findFuseButton(items)
+	local btn, it = findButtonStrict(
+		items,
+		{ "fuse", "hợp nhất", "confirm", "xác nhận" },
+		{ "fuse", "hợp nhất" },
+		{ "confirm stat fusion", "stat fusion", "transfer these stats", "stat transfer", "convert to a stat token" },
+		18
+	)
+	if btn and (not isCloseLikeButton(btn)) then
+		return btn, btn
+	end
+
+	-- Dự phòng: nếu nút Fuse là Frame/ImageLabel dùng InputBegan (không phải GuiButton)
+	for _, item in ipairs(items) do
+		if textMatchesExact(item.texts, { "fuse", "hợp nhất", "confirm", "xác nhận" }) then
+			local cur = item.obj
+			for _ = 1, 6 do
+				if not cur or cur == playerGui or cur == CoreGui then break end
+				if cur:IsA("GuiObject") and (not isCloseLikeButton(cur)) then
+					local sz = cur.AbsoluteSize
+					if sz.X >= 36 and sz.Y >= 20 and sz.X <= 420 and sz.Y <= 160 then
+						if cur:IsA("GuiButton") or countEventConns(cur, "InputBegan") > 0 or countEventConns(cur, "InputEnded") > 0 then
+							return cur, cur
+						end
+					end
+				end
+				cur = cur.Parent
+			end
+			local enc = findEnclosingButton(item.obj, item.x, item.y, 420, 160)
+			if enc and (not isCloseLikeButton(enc)) then
+				return enc, enc
+			end
+			return nil, item.obj
+		end
+	end
+
+	return nil, nil
+end
+
 local function hasConfirmFusionPopup(items)
 	if isStatTokenConvertPopup(items) then return false end
 	for _, it in ipairs(items) do
-		if textMatchesAny(it.texts, { "confirm stat fusion", "transfer these stats", "confirm transfer" }) then
+		if textMatchesAny(it.texts, {
+			"confirm stat fusion",
+			"stat fusion",
+			"transfer these stats",
+			"confirm transfer",
+			"fuse stats",
+			"xác nhận chuyển",
+		}) then
 			return true
 		end
+	end
+	local btnFuse, tapObj = findFuseButton(items)
+	if btnFuse or tapObj then
+		return true
 	end
 	return false
 end
@@ -1528,7 +1580,7 @@ local function waitUnitSettleAfterPick()
 	end, 1.4, 0.18)
 end
 
--- ==================== MODULE TOUCH RIÊNG CHO COLLECTION, CONVERT & FALLBACK ====================
+-- ==================== MODULE TOUCH RIÊNG CHO COLLECTION, FUSE & FALLBACK ====================
 local Touch = {
 	id = 100,
 	detected = nil, -- { mode = "MOUSE"|"TOUCH", alt = false }
@@ -1845,6 +1897,73 @@ function Touch.tapButton(btn, label, verifyFn, preferTouch)
 	return false, lastInfo
 end
 
+-- ==================== BẤM FUSE THÔNG MINH (NO-TOUCH + TOUCH FALLBACK) ====================
+local function clickFuseSmart(btnFuse, tapObj)
+	local target = btnFuse or tapObj
+	if not target or not target.Parent then
+		return false, "không tìm thấy nút Fuse"
+	end
+
+	local function isPopupClosed()
+		if (not target.Parent) or (not isHierarchyVisible(target)) then
+			return true
+		end
+		return not hasConfirmFusionPopup(scanVisibleLabels())
+	end
+
+	addLog(string.format("Bấm Fuse: %s(%s) c=%s %dx%d",
+		target.Name,
+		target.ClassName,
+		describeButtonConns(target),
+		math.floor(target.AbsoluteSize.X),
+		math.floor(target.AbsoluteSize.Y)
+	))
+
+	-- 1) Thử các event NO-TOUCH trước
+	if target:IsA("GuiButton") then
+		for _, ev in ipairs({ "Activated", "MouseButton1Click", "DOWN_UP" }) do
+			local okF, infoF = fireButtonNoTouch(target, ev, true, false)
+			if okF then
+				local closed = waitUntil(isPopupClosed, 0.45, 0.12)
+				if closed then
+					return true, tostring(infoF)
+				end
+			end
+		end
+	end
+
+	if fireInputBeganFallback(target) then
+		local closed = waitUntil(isPopupClosed, 0.45, 0.12)
+		if closed then
+			return true, "InputBegan"
+		end
+	end
+
+	if target:IsA("GuiButton") and type(firesignal) == "function" then
+		for _, ev in ipairs({ "Activated", "MouseButton1Click", "DOWN_UP" }) do
+			local okFs, infoFs = fireButtonNoTouch(target, ev, false, true)
+			if okFs then
+				local closed = waitUntil(isPopupClosed, 0.45, 0.12)
+				if closed then
+					return true, tostring(infoFs)
+				end
+			end
+		end
+	end
+
+	-- 2) Fallback sang Touch (VirtualInputManager) nếu NO-TOUCH chưa đóng popup Fuse
+	if Touch.getVim() then
+		local okT, infoT = Touch.tapButton(target, "Fuse", function()
+			return isPopupClosed()
+		end, false)
+		if okT or isPopupClosed() then
+			return true, "Touch:" .. tostring(infoT)
+		end
+	end
+
+	return isPopupClosed(), "không đóng được popup Fuse"
+end
+
 -- ==================== HELPER CHUNG CHO BẢNG FILTERS ====================
 local function findFiltersScrollFrame(modalRoot)
 	if not modalRoot then return nil end
@@ -1925,7 +2044,9 @@ local function findStatGradesBounds(sf)
 		if (d:IsA("TextLabel") or d:IsA("TextButton")) and d.Visible then
 			local t = cleanLower(d.Text)
 			local cy = d.AbsolutePosition.Y + d.AbsoluteSize.Y * 0.5
-			if string.find(t, "stat grades", 1, true) or string.find(t, "hạng chỉ số", 1, true) then
+			if string.find(t, "stat grades", 1, true)
+				or string.find(t, "hạng chỉ số", 1, true)
+				or string.find(t, "cấp chỉ số", 1, true) then
 				if (not foundHeader) or cy < minY then
 					minY = cy
 					foundHeader = true
@@ -1940,6 +2061,8 @@ local function findStatGradesBounds(sf)
 			local cy = d.AbsolutePosition.Y + d.AbsoluteSize.Y * 0.5
 			if cy > minY + 10 then
 				if string.find(t, "stat %", 1, true)
+					or string.find(t, "tỉ lệ chỉ số", 1, true)
+					or string.find(t, "tỷ lệ chỉ số", 1, true)
 					or string.find(t, "worthiness", 1, true)
 					or string.find(t, "xứng đáng", 1, true)
 					or t == "status"
@@ -1968,8 +2091,13 @@ local function collectStatGradeButtons(sf)
 			local t = cleanLower(d.Text)
 			local cy = d.AbsolutePosition.Y + d.AbsoluteSize.Y * 0.5
 			if cy > minY and cy < maxY then
-				if t == "damage" or t == "dmg" or t == "speed" or t == "spa" or t == "range" or t == "rng" then
-					local key = (t == "spa" and "speed") or (t == "dmg" and "damage") or (t == "rng" and "range") or t
+				if t == "damage" or t == "dmg" or t == "sát thương"
+					or t == "speed" or t == "spa" or t == "tốc độ"
+					or t == "range" or t == "rng" or t == "phạm vi" then
+					local key = ((t == "spa" or t == "tốc độ") and "speed")
+						or ((t == "dmg" or t == "sát thương") and "damage")
+						or ((t == "rng" or t == "phạm vi") and "range")
+						or t
 					table.insert(rowCandidates[key], {
 						x = d.AbsolutePosition.X,
 						y = cy,
@@ -2239,7 +2367,10 @@ local function findUnitSlots()
 			for _, d in ipairs(sf:GetDescendants()) do
 				if d:IsA("TextLabel") then
 					local low = cleanLower(d.Text)
-					if string.find(low, "stat grades", 1, true) or string.find(low, "at least or exactly", 1, true) then
+					if string.find(low, "stat grades", 1, true)
+						or string.find(low, "hạng chỉ số", 1, true)
+						or string.find(low, "cấp chỉ số", 1, true)
+						or string.find(low, "at least or exactly", 1, true) then
 						isFilterList = true
 						break
 					end
@@ -2516,7 +2647,7 @@ local function waitVerifySlotStillEmpty(targetSide)
 	return false
 end
 
--- ==================== LỌC FILTERS (SACRIFICE CHỈ BẬT 1 Ô SSS DUY NHẤT) ====================
+-- ==================== LỌC FILTERS (SACRIFICE LỌC THEO STAT ĐANG CHỌN) ====================
 local function clickApplyAndWaitClose(modalRoot)
 	local targetRoot = (modalRoot and modalRoot.Parent) and modalRoot or getFiltersModalRoot()
 	local applyBtn = findButtonExactInRoot(targetRoot, { "apply", "áp dụng", "ap dung" })
@@ -2622,7 +2753,6 @@ local function applyFiltersForSide(side, doClearFirst)
 			if side == "KEEP" then
 				wantOn = (cell.grade ~= "sss")
 			else
-				-- Chỉ bật đúng 1 ô SSS duy nhất khớp stat đang chọn (vd: RNG -> chỉ bật Range SSS)
 				wantOn = (cell.grade == "sss") and (cell.row == wantedRow)
 			end
 
@@ -2643,7 +2773,7 @@ local function applyFiltersForSide(side, doClearFirst)
 		end
 		addLog(string.format("Stat Grades (%s%s): quét %d | bật %d->%d | đổi %d%s",
 			side,
-			(side == "SACRIFICE") and (" - chỉ " .. activeKey .. " SSS") or "",
+			(side == "SACRIFICE") and (" - lọc " .. activeKey .. " SSS") or "",
 			#cells, onBefore, onAfter, toggled,
 			failed > 0 and (" | lỗi " .. failed) or ""
 		))
@@ -2674,7 +2804,7 @@ local function setSingleTransferTarget(statKey)
 	cfg.transferSpa = (statKey == "SPA")
 	cfg.transferRng = (statKey == "RNG")
 	syncTransferBtnsUI()
-	addLog("Stat chuyển & lọc SACRIFICE (chỉ 1): " .. statKey .. " SSS")
+	addLog("Stat lọc kho SACRIFICE: " .. statKey .. " SSS (khi chuyển sẽ bấm hết mọi dòng SSS có trên token)")
 end
 
 local function applyFilterPhase(phaseNum)
@@ -2733,8 +2863,8 @@ local function applyFilterPhase(phaseNum)
 
 	local okApply, errApply = clickApplyAndWaitClose(modalRoot)
 	if okApply then
-		addLog(string.format("Đã Apply chỉ %s SSS (đổi %d ô)", statKey, changed))
-		setStatus("Đã lọc duy nhất " .. statKey .. " SSS" .. (cfg.requireTradeable and " + Tradeable" or ""))
+		addLog(string.format("Đã Apply lọc %s SSS (đổi %d ô)", statKey, changed))
+		setStatus("Đã lọc " .. statKey .. " SSS" .. (cfg.requireTradeable and " + Tradeable" or ""))
 		return true
 	end
 
@@ -2742,13 +2872,13 @@ local function applyFilterPhase(phaseNum)
 	return false
 end
 
--- ==================== DÒ & CHỌN THẺ STAT DÒNG SACRIFICE ====================
+-- ==================== DÒ & CHỌN TẤT CẢ THẺ STAT SSS BÊN SACRIFICE ====================
 local function matchStatKeyFromTexts(texts)
 	for _, t in ipairs(texts) do
 		local low = cleanLower(t)
 		if low == "damage" or low == "dmg" or low == "sát thương" then
 			return "DMG"
-		elseif low == "spa" or low == "speed" then
+		elseif low == "spa" or low == "speed" or low == "tốc độ" then
 			return "SPA"
 		elseif low == "range" or low == "rng" or low == "phạm vi" then
 			return "RNG"
@@ -2787,6 +2917,41 @@ local function isSingleStatCard(obj, targetKey)
 		return false
 	end
 	return true
+end
+
+local function isWarmSelectedColor(c)
+	if typeof(c) ~= "Color3" then return false end
+	return c.R >= 0.55 and c.G >= 0.25 and (c.R - c.B) >= 0.25
+end
+
+local function isSacrificeRowSelected(row)
+	local probes = { row.btn, row.inputFrame, row.tapObj, row.labelObj }
+	local checked = {}
+	for _, startObj in ipairs(probes) do
+		local cur = startObj
+		for _ = 1, 5 do
+			if not cur or cur == playerGui or cur == CoreGui then break end
+			if cur:IsA("GuiObject") and not checked[cur] then
+				checked[cur] = true
+				if isSingleStatCard(cur, row.key) then
+					local st = cur:FindFirstChildOfClass("UIStroke")
+					if st and st.Enabled and st.Transparency < 0.8 and isWarmSelectedColor(st.Color) then
+						return true
+					end
+					if cur.BackgroundTransparency < 0.85 and isWarmSelectedColor(cur.BackgroundColor3) then
+						return true
+					end
+					for _, ch in ipairs(cur:GetChildren()) do
+						if ch:IsA("UIStroke") and ch.Enabled and ch.Transparency < 0.8 and isWarmSelectedColor(ch.Color) then
+							return true
+						end
+					end
+				end
+			end
+			cur = cur.Parent
+		end
+	end
+	return false
 end
 
 local function resolveStatCardTarget(row, midX)
@@ -2899,6 +3064,7 @@ local function resolveStatCardTarget(row, midX)
 	return bestBtn, bestInp, tapObj
 end
 
+-- Quét TẤT CẢ dòng có SSS bên Sacrifice (1, 2 hoặc cả 3 dòng DMG / SPA / RNG)
 local function findSacrificeStatButtons(items)
 	local midX, headerY = findStatTransferMidX(items)
 	local minRowY = headerY and (headerY + 25) or 100
@@ -2953,23 +3119,23 @@ local function findSacrificeStatButtons(items)
 		end
 	end
 
-	local activeKey = getActiveTransferKey()
-	local row = rows[activeKey]
-	if (not row) or (not row.hasSSS) then
-		return {}, activeKey, nil
+	local foundRows = {}
+	for _, key in ipairs({ "DMG", "SPA", "RNG" }) do
+		local row = rows[key]
+		if row and row.hasSSS then
+			local bestBtn, bestInp, tapObj = resolveStatCardTarget(row, midX)
+			row.btn = bestBtn
+			row.inputFrame = bestInp
+			row.tapObj = tapObj
+			if row.btn or row.inputFrame or row.tapObj then
+				table.insert(foundRows, row)
+			else
+				addLog("Thấy SSS dòng " .. key .. " nhưng không tìm thấy nút bấm.")
+			end
+		end
 	end
 
-	local bestBtn, bestInp, tapObj = resolveStatCardTarget(row, midX)
-	row.btn = bestBtn
-	row.inputFrame = bestInp
-	row.tapObj = tapObj
-
-	if (not row.btn) and (not row.inputFrame) and (not row.tapObj) then
-		addLog("Thấy SSS dòng " .. activeKey .. " nhưng không tìm thấy nút bấm.")
-		return {}, activeKey, row
-	end
-
-	return { row }, activeKey, row
+	return foundRows, getActiveTransferKey()
 end
 
 local function clickTransferStatRow(row)
@@ -3033,17 +3199,20 @@ end
 local function stepTransferOnce()
 	local items = scanVisibleLabels()
 
-	-- 1) Popup Confirm Stat Fusion (NO-TOUCH)
+	-- 1) Popup Confirm Stat Fusion (NO-TOUCH + Touch fallback)
 	if hasConfirmFusionPopup(items) then
-		local btnFuse = findButtonStrict(items, { "fuse", "confirm", "xác nhận" }, { "fuse" }, nil, 15)
-		if btnFuse then
-			addLog("Confirm Stat Fusion -> bấm Fuse")
-			clickNoTouchAsync(btnFuse)
-			task.wait(0.65)
-			collectionFilteredOnce = false
-			didClearRetry = { KEEP = false, SACRIFICE = false }
-			pickingSide = "KEEP"
-			return true, "fused"
+		local btnFuse, tapObj = findFuseButton(items)
+		if btnFuse or tapObj then
+			local okFuse, infoFuse = clickFuseSmart(btnFuse, tapObj)
+			addLog("Confirm Stat Fusion -> Fuse: " .. tostring(okFuse) .. " [" .. tostring(infoFuse) .. "]")
+			if okFuse then
+				task.wait(0.45)
+				collectionFilteredOnce = false
+				didClearRetry = { KEEP = false, SACRIFICE = false }
+				pickingSide = "KEEP"
+				return true, "fused"
+			end
+			return false, "Đã thấy nút Fuse nhưng bấm chưa đóng popup (" .. tostring(infoFuse) .. ")"
 		end
 	end
 
@@ -3052,7 +3221,7 @@ local function stepTransferOnce()
 		return applyFiltersForSide(pickingSide, false)
 	end
 
-	-- 3) Màn Collection (dùng Touch riêng nếu cfg.touchForSelect = true)
+	-- 3) Màn Collection
 	if isCollectionOpen(items) then
 		clearStaleSearchBoxes(playerGui, false)
 
@@ -3198,7 +3367,7 @@ local function stepTransferOnce()
 		return false, "Đã chạm Select nhưng Collection chưa đóng (" .. targetSide .. ")"
 	end
 
-	-- 4) Nền Stat Transfer
+	-- 4) Nền Stat Transfer: chọn TẤT CẢ dòng SSS có trên Sacrifice rồi bấm Transfer -> Fuse
 	if isStatTransferScreen(items) then
 		local slotState = getTransferSlotState(items)
 
@@ -3232,15 +3401,31 @@ local function stepTransferOnce()
 
 		local sssRows, activeKey = findSacrificeStatButtons(items)
 		if #sssRows == 0 then
-			return false, "Không thấy dòng " .. activeKey .. " SSS bên Sacrifice"
+			return false, "Không thấy dòng SSS nào bên Sacrifice (đang lọc " .. activeKey .. ")"
 		end
 
-		local targetRow = sssRows[1]
-		addLog("Chọn dòng SSS duy nhất để chuyển: " .. targetRow.key)
-		if not clickTransferStatRow(targetRow) then
-			return false, "Không bấm được dòng SSS " .. targetRow.key .. " (xem tab LOG)"
+		local keyNames = {}
+		for _, r in ipairs(sssRows) do
+			table.insert(keyNames, r.key)
 		end
-		task.wait(0.32)
+		addLog("Phát hiện " .. #sssRows .. " dòng SSS bên Sacrifice: " .. table.concat(keyNames, ", "))
+
+		local clickedAny = false
+		for _, targetRow in ipairs(sssRows) do
+			if isSacrificeRowSelected(targetRow) then
+				addLog("Dòng " .. targetRow.key .. " SSS đã được chọn sẵn.")
+			else
+				if not clickTransferStatRow(targetRow) then
+					return false, "Không bấm được dòng SSS " .. targetRow.key .. " (xem tab LOG)"
+				end
+				clickedAny = true
+				task.wait(0.24)
+			end
+		end
+
+		if clickedAny then
+			task.wait(0.18)
+		end
 
 		local afterItems = scanVisibleLabels()
 		local btnTransfer = findButtonStrict(afterItems, { "transfer" }, { "transfer" }, { "stat transfer" }, 18)
@@ -3248,27 +3433,49 @@ local function stepTransferOnce()
 			return false, "Không thấy nút Transfer"
 		end
 
-		addLog("Bấm Transfer")
-		clickNoTouchAsync(btnTransfer)
+		addLog("Bấm Transfer (" .. table.concat(keyNames, "+") .. ")")
+		clickNoTouch(btnTransfer)
 
 		local gotPopup = waitUntil(function()
 			return hasConfirmFusionPopup(scanVisibleLabels())
-		end, 1.8, 0.22)
+		end, 1.3, 0.18)
+
+		if not gotPopup then
+			for _, altEv in ipairs({ "MouseButton1Click", "DOWN_UP" }) do
+				clickNoTouch(btnTransfer, altEv)
+				gotPopup = waitUntil(function()
+					return hasConfirmFusionPopup(scanVisibleLabels())
+				end, 0.9, 0.18)
+				if gotPopup then break end
+			end
+		end
+
+		if (not gotPopup) and Touch.getVim() then
+			Touch.tapButton(btnTransfer, "Transfer", function()
+				return hasConfirmFusionPopup(scanVisibleLabels())
+			end, false)
+			gotPopup = hasConfirmFusionPopup(scanVisibleLabels())
+		end
 
 		if gotPopup then
 			local popItems = scanVisibleLabels()
-			local btnFuse = findButtonStrict(popItems, { "fuse", "confirm", "xác nhận" }, { "fuse" }, nil, 15)
-			if btnFuse then
-				addLog("Bấm Fuse")
-				clickNoTouchAsync(btnFuse)
-				task.wait(0.65)
-				collectionFilteredOnce = false
-				didClearRetry = { KEEP = false, SACRIFICE = false }
-				pickingSide = "KEEP"
-				return true, "fused"
+			local btnFuse, tapObj = findFuseButton(popItems)
+			if btnFuse or tapObj then
+				local okFuse, infoFuse = clickFuseSmart(btnFuse, tapObj)
+				addLog("Kết quả Fuse: " .. tostring(okFuse) .. " [" .. tostring(infoFuse) .. "]")
+				if okFuse then
+					task.wait(0.45)
+					collectionFilteredOnce = false
+					didClearRetry = { KEEP = false, SACRIFICE = false }
+					pickingSide = "KEEP"
+					return true, "fused"
+				end
+				return false, "Đã hiện popup Fuse nhưng chưa bấm được (" .. tostring(infoFuse) .. ")"
 			end
+			return false, "Đã mở popup Fusion nhưng không tìm thấy nút Fuse"
 		end
-		return true, "transferred"
+
+		return false, "Đã bấm Transfer nhưng popup Fuse không mở"
 	end
 
 	return false, "Hãy mở Stat Transfer hoặc Collection trước khi chạy"
@@ -3360,7 +3567,7 @@ do
 end
 
 statusLbl = Instance.new("TextLabel")
-statusLbl.Text = "v6.2 sẵn sàng (Fix Worthiness đa clone | Touch Convert) | Roll: 0"
+statusLbl.Text = "v6.3 sẵn sàng (Giữ SSS đổi unit | Bấm hết SSS & Fuse) | Roll: 0"
 statusLbl.Size = UDim2.new(1, -14, 0, 32)
 statusLbl.Position = UDim2.new(0, 7, 0, 38)
 statusLbl.BackgroundColor3 = Color3.fromRGB(30, 41, 59)
@@ -3408,7 +3615,7 @@ do
 	ui.btnAutoFilter = makeBtn(ui.pageRun, "Lọc đầu tiên (>=100%): BẬT", Color3.fromRGB(15, 118, 110), UDim2.new(1, 0, 0, 25), UDim2.new(0, 0, 0, 126))
 
 	local lblLines = Instance.new("TextLabel")
-	lblLines.Text = "Phân biệt dòng săn SSS:"
+	lblLines.Text = "Săn SSS (gặp là giữ & đổi unit khác):"
 	lblLines.Size = UDim2.new(1, 0, 0, 16)
 	lblLines.Position = UDim2.new(0, 0, 0, 154)
 	lblLines.BackgroundTransparency = 1
@@ -3453,7 +3660,7 @@ do
 	ui.btnPhase3.TextSize = 10
 
 	local lblTrfRows = Instance.new("TextLabel")
-	lblTrfRows.Text = "Chọn 1 dòng SSS (lọc & chuyển):"
+	lblTrfRows.Text = "Lọc kho SACRIFICE (chuyển hết SSS có):"
 	lblTrfRows.Size = UDim2.new(1, 0, 0, 18)
 	lblTrfRows.Position = UDim2.new(0, 0, 0, 118)
 	lblTrfRows.BackgroundTransparency = 1
@@ -3503,7 +3710,7 @@ do
 	addCorner(logScroll, 6)
 
 	logLbl = Instance.new("TextLabel")
-	logLbl.Text = "Sẵn sàng (v6.2: Fix Worthiness đa clone + Touch Convert + Fix thẻ Sacrifice)."
+	logLbl.Text = "Sẵn sàng (v6.3: Fix Fuse + Giữ unit SSS đổi unit khác + Chọn tất cả SSS khi Transfer)."
 	logLbl.Size = UDim2.new(1, -10, 0, 0)
 	logLbl.Position = UDim2.new(0, 5, 0, 5)
 	logLbl.AutomaticSize = Enum.AutomaticSize.Y
@@ -3675,14 +3882,13 @@ ui.btnCheckApi.MouseButton1Click:Connect(function()
 	local hasVim = (Touch.getVim() ~= nil)
 	local tDet = Touch.detected and (Touch.detected.mode .. (Touch.detected.alt and "+alt" or "")) or "?"
 	local msg = string.format(
-		"API | GC:%s | FS:%s | VIM:%s | CB:%s | Touch:%s | Slot1st:%s | ConvT:%s | Stat:%s",
+		"API | GC:%s | FS:%s | VIM:%s | CB:%s | Touch:%s | Slot1st:%s | Filter:%s",
 		hasGC and "OK" or "X",
 		hasFS and "OK" or "X",
 		hasVim and "OK" or "X",
 		hasCB and "OK" or "X",
 		tDet,
 		tostring(Touch.needSlotFirst),
-		tostring(cfg.touchForConvert),
 		getActiveTransferKey()
 	)
 	addLog(msg)
@@ -3719,7 +3925,7 @@ ui.btnTouchToggle.MouseButton1Click:Connect(function()
 	cfg.touchForSelect = not cfg.touchForSelect
 	ui.btnTouchToggle.Text = "Touch: " .. (cfg.touchForSelect and "BẬT" or "TẮT")
 	ui.btnTouchToggle.BackgroundColor3 = cfg.touchForSelect and Color3.fromRGB(124, 58, 237) or Color3.fromRGB(71, 85, 105)
-	addLog("Touch (Collection + fallback Sacrifice): " .. (cfg.touchForSelect and "BẬT" or "TẮT"))
+	addLog("Touch (Collection + fallback Sacrifice/Fuse): " .. (cfg.touchForSelect and "BẬT" or "TẮT"))
 end)
 
 local function refreshTargetBtns()
@@ -3736,7 +3942,6 @@ ui.btnDmg.MouseButton1Click:Connect(function() cfg.targetDmg = not cfg.targetDmg
 ui.btnSpa.MouseButton1Click:Connect(function() cfg.targetSpa = not cfg.targetSpa; refreshTargetBtns() end)
 ui.btnRng.MouseButton1Click:Connect(function() cfg.targetRng = not cfg.targetRng; refreshTargetBtns() end)
 
--- Radio 1 nút duy nhất cho tab CHUYỂN
 ui.btnTrfDmg.MouseButton1Click:Connect(function() setSingleTransferTarget("DMG") end)
 ui.btnTrfSpa.MouseButton1Click:Connect(function() setSingleTransferTarget("SPA") end)
 ui.btnTrfRng.MouseButton1Click:Connect(function() setSingleTransferTarget("RNG") end)
@@ -3830,7 +4035,7 @@ ui.btnToggleTransfer.MouseButton1Click:Connect(function()
 	pickingSide = "KEEP"
 	ui.btnToggleTransfer.Text = "DỪNG CHUYỂN STAT"
 	ui.btnToggleTransfer.BackgroundColor3 = Color3.fromRGB(185, 28, 28)
-	addLog("Bắt đầu Auto Stat Transfer v6.2 | Lọc & chuyển 1 stat: " .. getActiveTransferKey() .. " SSS")
+	addLog("Bắt đầu Auto Stat Transfer v6.3 | Lọc kho: " .. getActiveTransferKey() .. " SSS (chuyển hết mọi SSS có)")
 
 	task.spawn(function()
 		local stalls = 0
@@ -3876,7 +4081,7 @@ ui.btnCopyLog.MouseButton1Click:Connect(function()
 	end
 end)
 
--- ==================== MỞ BỘ SƯU TẬP, LỌC WORTHINESS & CHỌN SLOT #1 (TAB CHẠY) ====================
+-- ==================== MỞ BỘ SƯU TẬP, LỌC WORTHINESS & CHỌN SLOT (TAB CHẠY) ====================
 local function openCollectionFromStatScreen()
 	task.wait(0.30)
 
@@ -3944,6 +4149,7 @@ local function applyWorthinessFilter(targetVal)
 	task.wait(0.28)
 
 	local modalRoot = getFiltersModalRoot()
+	clearStaleSearchBoxes(modalRoot, false)
 	local sf = findFiltersScrollFrame(modalRoot)
 	local sweepRatios = { 1.0, 0.80, 0.60, 0.40, 0.20, 0.0 }
 	local sweepIdx = 1
@@ -4007,13 +4213,14 @@ local function applyWorthinessFilter(targetVal)
 	return true, nil
 end
 
-local function pickFirstSlotInCollection()
+local function pickSlotInCollection(targetSlotIdx)
+	local idx = math.max(1, targetSlotIdx or 1)
 	if hasLoadedUnitOnStatPotential(scanVisibleLabels()) then
 		return true, nil
 	end
 
 	clearStaleSearchBoxes(playerGui, false)
-	setStatus("Đang chờ danh sách Slot #1 tải...")
+	setStatus("Đang chờ danh sách Slot #" .. idx .. " tải...")
 
 	local slots, ownerScroll = nil, nil
 	waitUntil(function()
@@ -4033,9 +4240,12 @@ local function pickFirstSlotInCollection()
 		return true, nil
 	end
 
-	if (not slots) or #slots == 0 then
+	if (not slots) or #slots < idx then
 		logCollectionScrolls()
-		return false, "Không còn unit nào ở Slot #1"
+		if idx > 1 and slots and #slots > 0 then
+			return false, "Không còn unit mới ở Slot #" .. idx .. " (đã giữ " .. keptCount .. " unit SSS)"
+		end
+		return false, "Không còn unit nào ở Slot #" .. idx
 	end
 
 	if ownerScroll then
@@ -4052,26 +4262,27 @@ local function pickFirstSlotInCollection()
 		end
 
 		local curSlots = findUnitSlots()
-		if #curSlots == 0 then
+		if #curSlots < idx then
 			if hasLoadedUnitOnStatPotential(scanVisibleLabels()) then
 				waitUnitSettleAfterPick()
 				return true, nil
 			end
-			return false, "Không còn unit nào ở Slot #1"
+			return false, "Không còn unit nào ở Slot #" .. idx
 		end
 
-		setStatus("Đang chọn Slot #1 (" .. ev .. ")...")
-		addLog("Chọn Slot #1 (" .. curSlots[1].Name .. ") [lần " .. attempt .. " - " .. ev .. "]")
+		local chosenSlot = curSlots[idx]
+		setStatus("Đang chọn Slot #" .. idx .. " (" .. ev .. ")...")
+		addLog("Chọn Slot #" .. idx .. " (" .. chosenSlot.Name .. ") [lần " .. attempt .. " - " .. ev .. "]")
 		if ev == "TOUCH_SLOT" then
-			ensureVisibleInScroll(ownerScroll, curSlots[1])
-			local okT, infoT = Touch.tapSlot(curSlots[1])
-			addLog("Touch Slot #1 (tab CHẠY): " .. tostring(okT) .. " [" .. tostring(infoT) .. "]")
+			ensureVisibleInScroll(ownerScroll, chosenSlot)
+			local okT, infoT = Touch.tapSlot(chosenSlot)
+			addLog("Touch Slot #" .. idx .. " (tab CHẠY): " .. tostring(okT) .. " [" .. tostring(infoT) .. "]")
 		elseif ev == "AUTO" then
-			clickSlotNoTouch(curSlots[1])
+			clickSlotNoTouch(chosenSlot)
 		elseif ev == "InputBegan" then
-			clickSlotNoTouch(curSlots[1], "InputBegan")
+			clickSlotNoTouch(chosenSlot, "InputBegan")
 		else
-			clickNoTouch(curSlots[1], ev)
+			clickNoTouch(chosenSlot, ev)
 		end
 
 		local loadedUnit = waitUntil(function()
@@ -4079,7 +4290,7 @@ local function pickFirstSlotInCollection()
 		end, 1.2, 0.22)
 
 		if loadedUnit then
-			addLog("Đã chọn xong Slot #1 -> chờ ổn định chỉ số...")
+			addLog("Đã chọn xong Slot #" .. idx .. " -> chờ ổn định chỉ số...")
 			waitUnitSettleAfterPick()
 			return true, nil
 		end
@@ -4107,8 +4318,8 @@ local function pickFirstSlotInCollection()
 		return true, nil
 	end
 
-	logSlotStructure(slots[1])
-	return false, "Đã kích hoạt Slot #1 nhưng chưa vào được bảng chỉ số"
+	logSlotStructure(slots[idx])
+	return false, "Đã kích hoạt Slot #" .. idx .. " nhưng chưa vào được bảng chỉ số"
 end
 
 local function runInitialFilterAndPickFirst()
@@ -4147,7 +4358,7 @@ local function runInitialFilterAndPickFirst()
 		return false, errF
 	end
 
-	local okP, errP = pickFirstSlotInCollection()
+	local okP, errP = pickSlotInCollection(1)
 	if not okP then
 		return false, errP
 	end
@@ -4155,7 +4366,7 @@ local function runInitialFilterAndPickFirst()
 	return true, nil
 end
 
-local function switchToFirstSlot(reason, shouldApplyFilter)
+local function switchToNextSlot(reason, shouldApplyFilter, targetSlotIdx)
 	local items = scanVisibleLabels()
 	setStatus("Đổi unit (" .. reason .. ") -> mở Bộ sưu tập...")
 	addLog("Đổi unit (" .. reason .. ")")
@@ -4173,11 +4384,11 @@ local function switchToFirstSlot(reason, shouldApplyFilter)
 		if okF then
 			filterDone = true
 		else
-			addLog("Bỏ qua lọc (" .. tostring(errF) .. "), tiếp tục chọn Slot #1.")
+			addLog("Bỏ qua lọc (" .. tostring(errF) .. "), tiếp tục chọn Slot #" .. tostring(targetSlotIdx or 1) .. ".")
 		end
 	end
 
-	local okP, errP = pickFirstSlotInCollection()
+	local okP, errP = pickSlotInCollection(targetSlotIdx or 1)
 	return okP, errP, filterDone
 end
 
@@ -4233,7 +4444,7 @@ end)
 
 ui.btnTestSwitch.MouseButton1Click:Connect(function()
 	task.spawn(function()
-		local ok, err = switchToFirstSlot("Test", false)
+		local ok, err = switchToNextSlot("Test", false, 1)
 		if ok then
 			setStatus("Thử chọn Slot #1 thành công!")
 		else
@@ -4245,7 +4456,7 @@ end)
 -- ==================== VÒNG LẶP CHÍNH (TAB CHẠY) ====================
 ui.btnToggleRun.MouseButton1Click:Connect(function()
 	if isRunning then
-		stopLoop("Đã dừng thủ công | Roll: " .. rollCount)
+		stopLoop("Đã dừng thủ công | Roll: " .. rollCount .. " | Giữ SSS: " .. keptCount)
 		return
 	end
 
@@ -4253,16 +4464,17 @@ ui.btnToggleRun.MouseButton1Click:Connect(function()
 	isRunning = true
 	rollCount = 0
 	switchCount = 0
+	keptCount = 0
 	ui.btnToggleRun.Text = "DỪNG QUAY"
 	ui.btnToggleRun.BackgroundColor3 = Color3.fromRGB(185, 28, 28)
-	addLog("Bắt đầu chạy v6.2 (Fix Worthiness đa clone + Touch Convert) | Min %: " .. cfg.minPercent .. "%")
+	addLog("Bắt đầu chạy v6.3 (Ra SSS -> giữ unit & chuyển unit khác) | Min %: " .. cfg.minPercent .. "%")
 
 	task.spawn(function()
 		local rollStall = 0
-		local convertStall = 0
 		local worthMissCount = 0
 		local emptySwitchStreak = 0
 		local unitActionCount = 0
+		local keptHighWorthSkip = 0
 		local filterApplied = false
 		local lastSig = nil
 		local lastAct = nil
@@ -4281,96 +4493,39 @@ ui.btnToggleRun.MouseButton1Click:Connect(function()
 			end
 		end
 
-		local function handleSwitch(reason)
+		local function handleSwitch(reason, isKeptSSS)
 			if not cfg.autoSwitch then
-				stopLoop("Dừng: " .. reason .. " | Roll: " .. rollCount)
+				stopLoop("Dừng: " .. reason .. " | Roll: " .. rollCount .. " | Giữ SSS: " .. keptCount)
 				return false
 			end
 
-			if unitActionCount > 0 then
+			if isKeptSSS or unitActionCount > 0 then
 				emptySwitchStreak = 0
 			else
 				emptySwitchStreak = emptySwitchStreak + 1
 			end
 
 			if emptySwitchStreak >= 2 then
-				stopLoop("Dừng: Slot #1 không còn unit đủ điều kiện (" .. reason .. ") | Roll: " .. rollCount)
+				stopLoop("Dừng: Không còn unit đủ điều kiện (" .. reason .. ") | Roll: " .. rollCount .. " | Giữ SSS: " .. keptCount)
 				return false
 			end
 
-			local ok, err, didFilter = switchToFirstSlot(reason, not filterApplied)
+			local nextSlotIdx = 1 + keptHighWorthSkip
+			local ok, err, didFilter = switchToNextSlot(reason, not filterApplied, nextSlotIdx)
 			if didFilter then
 				filterApplied = true
 			end
 			if not ok then
-				stopLoop("Dừng: " .. tostring(err) .. " (" .. reason .. ") | Roll: " .. rollCount)
+				stopLoop("Dừng: " .. tostring(err) .. " (" .. reason .. ") | Roll: " .. rollCount .. " | Giữ SSS: " .. keptCount)
 				return false
 			end
 
 			switchCount = switchCount + 1
 			unitActionCount = 0
 			rollStall = 0
-			convertStall = 0
 			worthMissCount = 0
 			lastSig = nil
 			lastAct = nil
-			return true
-		end
-
-		local function doConvertAction(items, sss, sig)
-			local btnConv = findConvertButton(items)
-			if not btnConv then
-				return handleSwitch("Không thấy nút Convert / Chuyển đổi")
-			end
-			lastSig = sig
-			lastAct = "CONVERT"
-			rollStall = 0
-			local matchedStr = table.concat(sss.matchedNames, ",")
-			setStatus("Ra SSS [" .. matchedStr .. "] -> Touch Convert...")
-			addLog("Ra SSS [" .. matchedStr .. "] -> Convert (" .. (cfg.touchForConvert and "Touch" or "NO-TOUCH") .. ")")
-
-			if cfg.touchForConvert then
-				if Touch.getVim() then
-					local hadTokenPopupBefore = isStatTokenConvertPopup(items)
-					local hadConfirmBefore = (findConfirmButton(items) ~= nil)
-					local okTap, tapInfo = Touch.tapButton(btnConv, "Convert", function(b)
-						if (not b.Parent) or (not isHierarchyVisible(b)) then
-							return true
-						end
-						local cur = scanVisibleLabels()
-						if (not hadTokenPopupBefore and isStatTokenConvertPopup(cur))
-							or (not hadConfirmBefore and findConfirmButton(cur) ~= nil) then
-							return true
-						end
-						local curPct = getWorthinessPercent(cur)
-						local curSss = detectSSSByStatLine(cur)
-						return buildSignature(cur, curPct, curSss.hasTarget) ~= sig
-					end, true)
-					addLog("Kết quả Touch Convert: " .. tostring(okTap) .. " [" .. tostring(tapInfo) .. "]")
-				else
-					addLog("Thiếu VirtualInputManager -> dự phòng NO-TOUCH cho Convert")
-					clickNoTouchAsync(btnConv)
-				end
-			else
-				clickNoTouchAsync(btnConv)
-			end
-
-			if cfg.confirmDelay > 0 then
-				task.wait(math.min(cfg.confirmDelay, 0.35))
-			end
-			if isRunning then
-				local btnConfirm = waitUntil(function()
-					return findConfirmButton(scanVisibleLabels())
-				end, math.max(cfg.confirmDelay + 0.6, 1.3), 0.18)
-				if btnConfirm then
-					setStatus("Đang Confirm / Xác nhận...")
-					addLog("Confirm")
-					clickNoTouchAsync(btnConfirm)
-				else
-					addLog("Chưa thấy nút Confirm sau khi chạm Convert.")
-				end
-			end
-			task.wait(0.45)
 			return true
 		end
 
@@ -4383,10 +4538,9 @@ ui.btnToggleRun.MouseButton1Click:Connect(function()
 			end
 			lastSig = sig
 			lastAct = "ROLL"
-			convertStall = 0
 			rollCount = rollCount + 1
 			unitActionCount = unitActionCount + 1
-			setStatus("Chạy | %: " .. pct .. "% | Đổi: " .. switchCount .. " | Roll: " .. rollCount)
+			setStatus("Chạy | %: " .. pct .. "% | Giữ SSS: " .. keptCount .. " | Roll: " .. rollCount)
 			addLog("Quay #" .. rollCount .. " [" .. (itRoll and itRoll.primary or "Reroll") .. "] | %: " .. pct .. "%")
 			clickNoTouch(btnRoll)
 			task.wait(cfg.rollDelay)
@@ -4398,20 +4552,20 @@ ui.btnToggleRun.MouseButton1Click:Connect(function()
 			if not isRunning then break end
 
 			if isStatTokenConvertPopup(items) then
-				local btnConfirmToken = findConfirmButton(items)
-				if btnConfirmToken then
-					addLog("Popup Convert to a Stat Token? -> Confirm")
-					clickNoTouchAsync(btnConfirmToken)
-					task.wait(0.45)
+				local btnCancel = findButtonStrict(items, { "cancel", "hủy", "no", "không" }, { "cancel", "hủy" }, nil, 15)
+				if btnCancel then
+					addLog("Đóng popup Convert (không đổi unit)")
+					clickNoTouchAsync(btnCancel)
+					task.wait(0.35)
 				else
 					task.wait(0.25)
 				end
 			elseif hasConfirmPopup(items) then
-				addLog("Phát hiện popup cảnh báo bộ lọc -> Đổi sang Slot #1.")
-				if not handleSwitch("Popup cảnh báo") then break end
+				addLog("Phát hiện popup cảnh báo bộ lọc -> Chuyển unit khác.")
+				if not handleSwitch("Popup cảnh báo", false) then break end
 			elseif (not hasLoadedUnitOnStatPotential(items)) and hasNoUnitSelected(items) then
-				addLog("Chưa có unit nào được chọn -> Mở chọn Slot #1.")
-				if not handleSwitch("Chưa chọn unit") then break end
+				addLog("Chưa có unit nào được chọn -> Mở chọn unit.")
+				if not handleSwitch("Chưa chọn unit", false) then break end
 			else
 				local pct = getWorthinessPercent(items)
 				local sss = detectSSSByStatLine(items)
@@ -4428,29 +4582,22 @@ ui.btnToggleRun.MouseButton1Click:Connect(function()
 					local sig = buildSignature(items, pct, sss.hasTarget)
 
 					if sss.hasTarget then
-						if lastAct == "CONVERT" and sig == lastSig then
-							convertStall = convertStall + 1
-							addLog("Chuyển đổi không đổi (" .. convertStall .. "/" .. cfg.maxStall .. ")")
-							if convertStall >= cfg.maxStall then
-								if not handleSwitch("Không chuyển đổi được nữa") then break end
-							else
-								if not doConvertAction(items, sss, sig) then break end
-							end
-						else
-							if lastAct == "CONVERT" then
-								unitActionCount = unitActionCount + 1
-							end
-							convertStall = 0
-							if not doConvertAction(items, sss, sig) then break end
+						local matchedStr = table.concat(sss.matchedNames, ",")
+						keptCount = keptCount + 1
+						if pct >= cfg.minPercent then
+							keptHighWorthSkip = keptHighWorthSkip + 1
 						end
+						setStatus("Giữ SSS [" .. matchedStr .. "] (" .. keptCount .. ") -> Chuyển unit khác...")
+						addLog("Ra SSS [" .. matchedStr .. "] (%: " .. pct .. "%) -> Không đổi, giữ unit & chuyển unit khác")
+						if not handleSwitch("Giữ SSS [" .. matchedStr .. "]", true) then break end
 					elseif pct < cfg.minPercent then
-						if not handleSwitch(pct .. "% dưới mốc " .. cfg.minPercent .. "%") then break end
+						if not handleSwitch(pct .. "% dưới mốc " .. cfg.minPercent .. "%", false) then break end
 					else
 						if lastAct == "ROLL" and sig == lastSig then
 							rollStall = rollStall + 1
 							addLog("Quay không đổi (" .. rollStall .. "/" .. cfg.maxStall .. ") | %: " .. pct .. "%")
 							if rollStall >= cfg.maxStall then
-								if not handleSwitch("Hết lượt hoặc không quay được nữa") then break end
+								if not handleSwitch("Hết lượt hoặc không quay được nữa", false) then break end
 							else
 								if not doRollAction(items, pct, sig) then break end
 							end
@@ -4465,4 +4612,4 @@ ui.btnToggleRun.MouseButton1Click:Connect(function()
 	end)
 end)
 
-addLog("Đã tải bản chính v6.2 (Fix Worthiness đa clone + Touch Convert + Fix thẻ Sacrifice + lọc SACRIFICE chỉ bật 1 stat SSS).")
+addLog("Đã tải bản chính v6.3 (Fix bấm Fuse + Giữ SSS đổi unit khác + Chọn tất cả dòng SSS khi Transfer).")
