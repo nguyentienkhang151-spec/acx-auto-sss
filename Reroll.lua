@@ -14,7 +14,7 @@ l.Position = UDim2.new(0, 60, 0, 40)
 l.BackgroundColor3 = Color3.fromRGB(21, 128, 61)
 l.TextColor3 = Color3.new(1, 1, 1)
 l.TextSize = 13
-l.Text = "v6.7 dang nap..."
+l.Text = "v6.8 dang nap..."
 l.Parent = g
 task.delay(5, function() pcall(function() g:Destroy() end) end)
 end)
@@ -77,6 +77,7 @@ transferRng = true,
 requireTradeable = true,
 transferMaxCycles = 90,
 transferStepDelay = 0.45,
+keepBySSS = false, -- true: chọn unit KEEP theo SSS có sẵn (xem PROFILES trong PathMode)
 usePathMode = true, -- true: tìm nút theo đường dẫn (nhẹ). false: quét chữ như v6.3
 }
 local STAT_PAD_POS = Vector3.new(1878.8, 463.7, -198.2)
@@ -2933,6 +2934,39 @@ StatsSpa = "SPA", speed_stat = "SPA",
 StatsRange = "RNG", range_stat = "RNG",
 }
 local ROWNAME = { DMG = "Damage", SPA = "SPA", RNG = "Range" }
+local PROFILES = {
+SPA = { { "RNG" }, { "RNG", "DMG" } },
+DMG = { { "RNG" }, { "RNG", "SPA" } },
+RNG = { { "SPA" }, { "DMG" }, { "SPA", "DMG" } },
+}
+PM.profile = 1
+PM.profStat = nil
+function PM.reqList(key)
+if PM.profStat ~= key then
+PM.profStat = key
+PM.profile = 1
+end
+local profs = PROFILES[key] or { {} }
+if PM.profile > #profs then PM.profile = #profs end
+return profs[PM.profile], #profs
+end
+function PM.reqSet(key)
+local set = {}
+for _, k in ipairs((PM.reqList(key))) do set[k] = true end
+return set
+end
+function PM.profileText(key)
+local list = PM.reqList(key)
+return table.concat(list, "+") .. " SSS"
+end
+function PM.wantKeepKey(key)
+local k = key .. (cfg.requireTradeable and "T" or "")
+if cfg.keepBySSS then
+PM.reqList(key)
+k = k .. "P" .. PM.profile
+end
+return k
+end
 local function G(path)
 local cur = playerGui
 for seg in string.gmatch(path, "[^/]+") do
@@ -3041,11 +3075,21 @@ end
 end
 local list = chips(win)
 if #list == 0 then return false, "Không thấy ô Stat Grades (" .. label .. ")" end
+local reqSet = {}
+if side == "KEEP" and cfg.keepBySSS then
+reqSet = PM.reqSet(key)
+local _, total = PM.reqList(key)
+addLog("Lọc KEEP theo SSS có sẵn - nhóm " .. PM.profile .. "/" .. total .. ": " .. PM.profileText(key))
+end
 local toggled, failed, onAfter = 0, 0, 0
 for _, c in ipairs(list) do
 local wantOn
 if side == "KEEP" then
+if cfg.keepBySSS and reqSet[c.key] then
+wantOn = (c.grade == "SSS")
+else
 wantOn = (c.grade ~= "SSS")
+end
 else
 wantOn = (c.grade == "SSS" and c.key == key)
 end
@@ -3066,7 +3110,7 @@ task.wait(0.45)
 collectionFilteredOnce = true
 if side == "KEEP" then
 transferUnitFilterApplied = true
-PM.keepKey = key .. (cfg.requireTradeable and "T" or "")
+PM.keepKey = PM.wantKeepKey(key)
 else
 transferTokenFilterApplied = true
 PM.tokKey = key
@@ -3194,7 +3238,7 @@ return true, "token_selected"
 end
 local function stepCollection()
 local key = getActiveTransferKey()
-local want = key .. (cfg.requireTradeable and "T" or "")
+local want = PM.wantKeepKey(key)
 if (not transferUnitFilterApplied) or PM.keepKey ~= want then
 local fb = G("collection/grid/Top/FilterButton")
 if not fb then return false, "Không thấy nút Filters của Collection" end
@@ -3212,6 +3256,22 @@ task.wait(0.15)
 end
 local card, n = firstCard(frames, function(d) return d.Name == "CollectionUnitFrame" end)
 if not card then
+waitUntil(function()
+card, n = firstCard(frames, function(d) return d.Name == "CollectionUnitFrame" end)
+return card ~= nil
+end, 1.2, 0.2)
+end
+if not card then
+if cfg.keepBySSS then
+local _, total = PM.reqList(key)
+if PM.profile < total then
+PM.profile = PM.profile + 1
+transferUnitFilterApplied = false
+PM.keepKey = nil
+addLog("Hết unit nhóm này -> sang nhóm " .. PM.profile .. "/" .. total .. ": " .. PM.profileText(key))
+return true, "next_profile"
+end
+end
 return false, "Hết unit KEEP phù hợp bộ lọc"
 end
 addLog("Chọn unit đầu tiên (" .. n .. " unit)")
@@ -3274,6 +3334,13 @@ addLog("Unit KEEP đã SSS " .. row .. " -> chọn unit khác")
 local ok, err = openSlot(keep, colOpen, "KEEP")
 if not ok then return false, err end
 return true, "reopened_keep"
+end
+if cfg.keepBySSS then
+for k in pairs(PM.reqSet(key)) do
+if gradeOf(keep, ROWNAME[k]) ~= "SSS" then
+return false, "Unit KEEP không có SSS " .. ROWNAME[k] .. " như nhóm lọc yêu cầu - dừng (kiểm tra bộ lọc KEEP)"
+end
+end
 end
 if sideEmpty(sac) then
 addLog("SACRIFICE trống -> mở Items (Stat Token)")
@@ -3769,6 +3836,8 @@ ui.btnTrfRng = makeBtn(ui.pageTrf, "RNG: CHỌN", Color3.fromRGB(4, 120, 87), UD
 ui.btnTestSelect = makeBtn(ui.pageTrf, "TEST SELECT", Color3.fromRGB(21, 128, 61), UDim2.new(0.32, 0, 0, 24), UDim2.new(0, 0, 0, 170))
 ui.btnTouchToggle = makeBtn(ui.pageTrf, "Touch: BẬT", Color3.fromRGB(124, 58, 237), UDim2.new(0.32, 0, 0, 24), UDim2.new(0.34, 0, 0, 170))
 ui.btnTelePadManual = makeBtn(ui.pageTrf, "TELE BỆ", Color3.fromRGB(51, 65, 85), UDim2.new(0.32, 0, 0, 24), UDim2.new(0.68, 0, 0, 170))
+ui.btnKeepSSS = makeBtn(ui.pageTrf, "KEEP theo SSS có sẵn: TẮT", Color3.fromRGB(71, 85, 105), UDim2.new(1, 0, 0, 26), UDim2.new(0, 0, 0, 198))
+ui.btnKeepSSS.TextSize = 10
 ui.btnTestSelect.TextSize = 10
 ui.btnTouchToggle.TextSize = 10
 ui.btnTelePadManual.TextSize = 10
@@ -4090,6 +4159,8 @@ transferCount = 0
 collectionFilteredOnce = false
 transferUnitFilterApplied = false
 transferTokenFilterApplied = false
+PathMode.profile = 1
+PathMode.keepKey = nil
 didClearRetry = { KEEP = false, SACRIFICE = false }
 pickingSide = "KEEP"
 ui.btnToggleTransfer.Text = "DỪNG CHUYỂN STAT"
@@ -4123,6 +4194,22 @@ if isTransferRunning then
 stopTransfer("Hoàn tất lượt chuyển stat | Chuyển: " .. transferCount)
 end
 end)
+end)
+local function refreshKeepSSSBtn()
+ui.btnKeepSSS.Text = "KEEP theo SSS có sẵn: " .. (cfg.keepBySSS and "BẬT" or "TẮT")
+ui.btnKeepSSS.BackgroundColor3 = cfg.keepBySSS and Color3.fromRGB(4, 120, 87) or Color3.fromRGB(71, 85, 105)
+end
+ui.btnKeepSSS.MouseButton1Click:Connect(function()
+cfg.keepBySSS = not cfg.keepBySSS
+PathMode.profile = 1
+PathMode.keepKey = nil
+transferUnitFilterApplied = false
+refreshKeepSSSBtn()
+if cfg.keepBySSS then
+addLog("KEEP theo SSS có sẵn: BẬT (chỉ chạy ở chế độ đường dẫn). SPA<-RNG | DMG<-RNG | RNG<-SPA/DMG")
+else
+addLog("KEEP theo SSS có sẵn: TẮT (lấy unit không có SSS nào)")
+end
 end)
 ui.btnClearLog.MouseButton1Click:Connect(function()
 logEntries = {}
@@ -4694,7 +4781,7 @@ addLog("Đã tải bản chính v6.2 (Fix Worthiness đa clone + Touch Convert +
 end, function(e) return tostring(e) .. "\n" .. tostring(debug.traceback()) end)
 if not __ok then
 pcall(function()
-local msg = "LOI v6.7:\n" .. tostring(__err)
+local msg = "LOI v6.8:\n" .. tostring(__err)
 warn(msg)
 print(msg)
 if type(setclipboard) == "function" then pcall(setclipboard, msg) end
