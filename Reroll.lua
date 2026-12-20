@@ -1482,12 +1482,52 @@ local function triggerTransferBoxOpenNoTouch(items, side)
 	return false
 end
 
+-- Mốc thời gian vừa bấm Transfer; dùng để nhận popup Fuse theo cấu trúc (không cần đọc chữ).
+local lastTransferClickAt = 0
+
+-- Tìm cặp 2 nút nằm ngang cạnh nhau, giữa màn hình, cùng cỡ (Fuse bên trái / Cancel bên phải). Trả về nút trái.
+local function findFusePairLeftButton()
+	local cam = workspace.CurrentCamera
+	local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+	local list = {}
+	for _, b in ipairs(playerGui:GetDescendants()) do
+		if b:IsA("GuiButton") and isGuiVisible(b) then
+			local sz, pos = b.AbsoluteSize, b.AbsolutePosition
+			local cx = pos.X + sz.X * 0.5
+			local cy = pos.Y + sz.Y * 0.5
+			if sz.X >= 60 and sz.X <= 420 and sz.Y >= 24 and sz.Y <= 130
+				and cx >= vp.X * 0.20 and cx <= vp.X * 0.80
+				and cy >= vp.Y * 0.25 and cy <= vp.Y * 0.85 then
+				table.insert(list, { btn = b, cx = cx, cy = cy, w = sz.X, h = sz.Y })
+			end
+		end
+	end
+	local best, bestScore = nil, math.huge
+	for _, a in ipairs(list) do
+		for _, c in ipairs(list) do
+			if c.cx > a.cx and (c.cx - a.cx) <= a.w * 2.6 and (c.cx - a.cx) >= a.w * 0.8
+				and math.abs(c.cy - a.cy) <= 12
+				and math.abs(c.w - a.w) <= a.w * 0.2 and math.abs(c.h - a.h) <= a.h * 0.2 then
+				local score = math.abs((a.cx + c.cx) * 0.5 - vp.X * 0.5)
+				if score < bestScore then
+					bestScore = score
+					best = a.btn
+				end
+			end
+		end
+	end
+	return best
+end
+
 local function hasConfirmFusionPopup(items)
 	if isStatTokenConvertPopup(items) then return false end
 	for _, it in ipairs(items) do
 		if textMatchesAny(it.texts, { "confirm stat fusion", "transfer these stats", "confirm transfer" }) then
 			return true
 		end
+	end
+	if lastTransferClickAt > 0 and (os.clock() - lastTransferClickAt) < 25 and findFusePairLeftButton() then
+		return true
 	end
 	return false
 end
@@ -3088,17 +3128,24 @@ local function stepTransferOnce()
 	if hasConfirmFusionPopup(items) then
 		for attempt = 1, 3 do
 			local popItems = scanVisibleLabels()
-			local warnsTokenUsed = false
+			-- Gộp toàn bộ chữ của popup (chữ có thể bị tách nhiều label), bỏ khoảng trắng/dấu để so khớp.
+			local parts = {}
 			for _, it in ipairs(popItems) do
-				if textMatchesAny(it.texts, { "stat token will be used up", "will be used up", "token: used up" }) then
-					warnsTokenUsed = true
-					break
+				for _, t in ipairs(it.texts) do
+					table.insert(parts, t)
 				end
 			end
-			if not warnsTokenUsed then
-				return false, "Popup không có cảnh báo Stat Token sẽ bị tiêu hao; đã dừng để kiểm tra an toàn"
+			local joined = string.gsub(string.lower(table.concat(parts, " ")), "[^%w]", "")
+			if not (string.find(joined, "usedup", 1, true) or string.find(joined, "willbeused", 1, true)) then
+				addLog("Lưu ý: không thấy dòng cảnh báo 'used up' nhưng popup đúng là Confirm Stat Fusion -> vẫn Fuse")
 			end
 			local btnFuse = findButtonStrict(popItems, { "fuse", "confirm", "xác nhận" }, { "fuse" }, nil, 15)
+			if not btnFuse then
+				btnFuse = findFusePairLeftButton()
+				if btnFuse then
+					addLog("Tìm nút Fuse theo cấu trúc (cặp 2 nút giữa màn hình): " .. btnFuse.Name)
+				end
+			end
 			if not btnFuse then
 				return false, "Có popup Confirm Stat Fusion nhưng không tìm thấy nút Fuse"
 			end
@@ -3120,6 +3167,7 @@ local function stepTransferOnce()
 					collectionFilteredOnce = false
 					didClearRetry = { KEEP = false, SACRIFICE = false }
 					pickingSide = "KEEP"
+					lastTransferClickAt = 0
 					addLog("Fuse hoàn tất: popup đã đóng")
 					return true, "fused"
 				end
@@ -3349,6 +3397,7 @@ local function stepTransferOnce()
 		end
 
 		addLog("Đã thấy phí xem trước 25,000 coin; bấm Transfer")
+		lastTransferClickAt = os.clock()
 		local transferClicked = clickNoTouch(btnTransfer)
 		if not transferClicked then
 			return false, "Không kích hoạt được nút Transfer"
