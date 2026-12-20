@@ -14,7 +14,7 @@ l.Position = UDim2.new(0, 60, 0, 40)
 l.BackgroundColor3 = Color3.fromRGB(21, 128, 61)
 l.TextColor3 = Color3.new(1, 1, 1)
 l.TextSize = 13
-l.Text = "v6.5 dang nap..."
+l.Text = "v6.7 dang nap..."
 l.Parent = g
 task.delay(5, function() pcall(function() g:Destroy() end) end)
 end)
@@ -3123,6 +3123,27 @@ task.wait(0.4)
 end
 return false, "Fuse chưa hoàn tất: popup vẫn còn sau 3 lần thử"
 end
+function PM.findUseBtn(win)
+local WANT = { ["use"] = true, ["select"] = true, ["use at stat transfer"] = true }
+local best, bestY = nil, -1
+for _, d in ipairs(win:GetDescendants()) do
+if d:IsA("GuiButton") and isGuiVisible(d) then
+local texts = {}
+if d:IsA("TextButton") then table.insert(texts, T(d)) end
+for _, c in ipairs(d:GetDescendants()) do
+if c:IsA("TextLabel") then table.insert(texts, T(c)) end
+end
+for _, tx in ipairs(texts) do
+if WANT[tx] then
+local y = d.AbsolutePosition.Y + d.AbsolutePosition.X * 0.001
+if y > bestY then best, bestY = d, y end
+break
+end
+end
+end
+end
+return best
+end
 local function stepItems()
 local win = G("items/ItemsWindow")
 if not PM.tabDone then
@@ -3160,9 +3181,13 @@ if not gradeOk() then
 return false, "Token đầu không có " .. rowName .. " SSS (đọc '" .. itemGrade(rowName) .. "') - kiểm tra bộ lọc token"
 end
 local use = sub(win, "Right/Actions/UseAtStatTransfer/Button")
-if not use then return false, "Không thấy nút Use của token" end
-if not press(use, "Use", function() return not itemsOpen() end, 1.4) then
-return false, "Bấm Use nhưng cửa sổ Items chưa đóng"
+if not (use and isGuiVisible(use)) then
+use = PM.findUseBtn(win)
+end
+if not use then return false, "Không thấy nút Use/Select của token" end
+addLog("Nút xác nhận token: " .. use:GetFullName())
+if not press(use, "Use", function() return not itemsOpen() end, 1.6, "touch") then
+return false, "Bấm Use/Select nhưng cửa sổ Items chưa đóng"
 end
 PM.tabDone = false
 return true, "token_selected"
@@ -3210,7 +3235,10 @@ if string.find(bt, "equip", 1, true) then
 return false, "Nút đang là '" .. bt .. "' (không phải Select) - Collection không mở từ Stat Transfer, dừng để tránh trang bị tướng"
 end
 if not fuseOpen() then
-return false, "Màn Stat Transfer không mở phía sau Collection - dừng để tránh trang bị tướng"
+addLog("Lưu ý: không thấy màn Stat Transfer phía sau, nhưng nút ghi '" .. bt .. "' nên vẫn bấm")
+end
+if bt ~= "select" and not string.find(bt, "select", 1, true) and not string.find(bt, "pick", 1, true) then
+return false, "Nút Collection ghi '" .. bt .. "' (không phải Select) - dừng để tránh trang bị tướng"
 end
 if not press(sel, "Select", function() return not colOpen() end, 1.6, "touchonly") then
 return false, "Bấm Select (Touch) nhưng Collection chưa đóng"
@@ -4666,7 +4694,7 @@ addLog("Đã tải bản chính v6.2 (Fix Worthiness đa clone + Touch Convert +
 end, function(e) return tostring(e) .. "\n" .. tostring(debug.traceback()) end)
 if not __ok then
 pcall(function()
-local msg = "LOI v6.5:\n" .. tostring(__err)
+local msg = "LOI v6.7:\n" .. tostring(__err)
 warn(msg)
 print(msg)
 if type(setclipboard) == "function" then pcall(setclipboard, msg) end
