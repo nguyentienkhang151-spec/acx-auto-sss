@@ -1,10 +1,11 @@
 --ĐÂY LÀ MỘT PHẦN MỀM TỰ ĐỘNG HOÁ KO LIÊN QUAN BẤT CỨ J ĐẾN HACK
 
 -- AUTO STAT REROLL & TRANSFER - (Luau)
--- Bản tổng hợp v6.3:
--- 1. Sửa lỗi không bấm Fuse (mở rộng dò popup & nút Fuse cả GuiButton lẫn InputBegan Frame, NO-TOUCH + Touch fallback + xác nhận đóng popup)
--- 2. Tab CHẠY: Nếu unit có SSS thì KHÔNG bấm Convert -> giữ unit và tự chuyển sang unit tiếp theo (tự bỏ qua unit SSS vừa giữ nếu % vẫn >= minPercent)
--- 3. Tab CHUYỂN: Quét toàn bộ dòng SSS bên Sacrifice (1, 2 hoặc cả 3 dòng DMG/SPA/RNG), bấm chọn tất cả dòng SSS rồi Transfer -> Fuse luôn
+-- Bản tổng hợp v6.4:
+-- 1. Fix lỗi isStatTokenConvertPopup nhận nhầm "Stat Token" trong popup Confirm Stat Fusion -> Fuse luôn hoạt động
+-- 2. Chặn isCollectionOpen / isStatTransferScreen / isStatPotentialScreen nhận nhầm khi popup Fuse đang mở
+-- 3. Thêm runId / transferRunId chống chạy chồng 2 luồng khi bấm dừng rồi chạy lại nhanh
+-- 4. Giữ nguyên tính năng v6.3: Tab CHẠY ra SSS không Convert mà giữ & đổi unit khác; Tab CHUYỂN chọn hết dòng SSS bên Sacrifice rồi Transfer -> Fuse
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -118,6 +119,8 @@ local slotEventIdx = 1
 
 local isRunning = false
 local isTransferRunning = false
+local runId = 0
+local transferRunId = 0
 local isCollapsed = false
 local rollCount = 0
 local switchCount = 0
@@ -405,7 +408,7 @@ local function findConfirmButton(items)
 		items,
 		{ "confirm", "xác nhận", "yes", "đồng ý" },
 		{ "confirm", "xác nhận" },
-		{ "bạn có chắc", "are you sure", "convert to a stat token" },
+		{ "bạn có chắc", "are you sure", "convert to a stat token", "confirm stat fusion" },
 		18
 	)
 end
@@ -1105,9 +1108,24 @@ local function hasStatBonusText(items)
 	return false
 end
 
+-- FIX v6.4: tuyệt đối KHÔNG nhận nhầm popup Confirm Stat Fusion (vì popup đó cũng chứa chữ "Stat Token")
 local function isStatTokenConvertPopup(items)
 	for _, it in ipairs(items) do
-		if textMatchesAny(it.texts, { "convert to a stat token", "stat token" }) then
+		if textMatchesAny(it.texts, {
+			"confirm stat fusion",
+			"stat fusion",
+			"transfer these stats",
+			"will be used up",
+		}) then
+			return false
+		end
+	end
+	for _, it in ipairs(items) do
+		if textMatchesAny(it.texts, {
+			"convert to a stat token",
+			"convert to stat token",
+			"chuyển đổi thành",
+		}) then
 			return true
 		end
 	end
@@ -1117,6 +1135,11 @@ end
 local function hasConfirmPopup(items)
 	if isStatTokenConvertPopup(items) then
 		return false
+	end
+	for _, it in ipairs(items) do
+		if textMatchesAny(it.texts, { "confirm stat fusion", "transfer these stats", "will be used up" }) then
+			return false
+		end
 	end
 	for _, it in ipairs(items) do
 		if textMatchesAny(it.texts, { "bạn có chắc", "ban co chac", "are you sure" }) then
@@ -1222,7 +1245,7 @@ local function buildSignature(items, pct, hasTarget)
 	return tostring(pct or "NA") .. "#" .. (hasTarget and "1" or "0") .. "#" .. table.concat(parts, "|")
 end
 
--- ==================== NHẬN DIỆN POPUP FILTERS & MÀN HÌNH ====================
+-- ==================== NHẬN DIỆN POPUP FILTERS & FUSE ====================
 local function getFiltersModalRoot()
 	for _, inst in ipairs(playerGui:GetDescendants()) do
 		if (inst:IsA("TextButton") or inst:IsA("TextLabel")) and isGuiVisible(inst) and inst.TextTransparency < 0.95 then
@@ -1291,26 +1314,101 @@ local function isFiltersModalOpen(items)
 	return getFiltersModalRoot() ~= nil
 end
 
-local function isCollectionOpen(items)
-	if isFiltersModalOpen(items) then return false end
-	local hasCollectionHeader = false
-	for _, it in ipairs(items) do
-		if textMatchesExact(it.texts, { "collection", "bộ sưu tập", "items" }) then
-			hasCollectionHeader = true
-			break
+-- FIX v6.4: Tìm chính xác nút Fuse trước, chỉ fallback Confirm/Xác nhận nếu không thấy Fuse
+local function findFuseButton(items)
+	local exclude = { "confirm stat fusion", "stat fusion", "transfer these stats", "stat transfer", "convert to a stat token", "will be used up" }
+
+	local btn = findButtonStrict(items, { "fuse", "hợp nhất" }, { "fuse", "hợp nhất" }, exclude, 18)
+	if btn and (not isCloseLikeButton(btn)) then
+		return btn, btn
+	end
+
+	-- Fallback nếu nút Fuse là Frame/ImageLabel dùng InputBegan (không phải GuiButton)
+	for _, exactGroup in ipairs({ { "fuse", "hợp nhất" }, { "confirm", "xác nhận" } }) do
+		for _, item in ipairs(items) do
+			if textMatchesExact(item.texts, exactGroup) then
+				local cur = item.obj
+				for _ = 1, 6 do
+					if not cur or cur == playerGui or cur == CoreGui then break end
+					if cur:IsA("GuiObject") and (not isCloseLikeButton(cur)) then
+						local sz = cur.AbsoluteSize
+						if sz.X >= 36 and sz.Y >= 20 and sz.X <= 480 and sz.Y <= 180 then
+							if cur:IsA("GuiButton") or countEventConns(cur, "InputBegan") > 0 or countEventConns(cur, "InputEnded") > 0 then
+								return cur, cur
+							end
+						end
+					end
+					cur = cur.Parent
+				end
+				local enc = findEnclosingButton(item.obj, item.x, item.y, 480, 180)
+				if enc and (not isCloseLikeButton(enc)) then
+					return enc, enc
+				end
+				return nil, item.obj
+			end
 		end
 	end
-	if not hasCollectionHeader then return false end
 
-	local hasCollectionControl =
-		(findButtonStrict(items, { "chọn", "select" }, nil, nil, 12) ~= nil)
-		or (findButtonStrict(items, { "hủy", "cancel" }, nil, nil, 12) ~= nil)
-		or (findButtonStrict(items, { "filters", "bộ lọc" }, { "filters", "bộ lọc" }, nil, 20) ~= nil)
-	return hasCollectionControl
+	return nil, nil
+end
+
+-- FIX v6.4: Nhận diện chính xác Confirm Stat Fusion ngay cả khi có chữ "Stat Token"
+local function hasConfirmFusionPopup(items)
+	for _, it in ipairs(items) do
+		if textMatchesAny(it.texts, {
+			"confirm stat fusion",
+			"stat fusion",
+			"transfer these stats",
+			"confirm transfer",
+			"fuse stats",
+			"will be used up",
+			"xác nhận chuyển",
+		}) then
+			return true
+		end
+	end
+	if isStatTokenConvertPopup(items) or isFiltersModalOpen(items) then
+		return false
+	end
+	local btnFuse = findButtonStrict(
+		items,
+		{ "fuse", "hợp nhất" },
+		nil,
+		{ "confirm stat fusion", "stat fusion", "transfer these stats", "stat transfer", "convert to a stat token" },
+		16
+	)
+	if btnFuse and (not isCloseLikeButton(btnFuse)) then
+		return true
+	end
+	return false
+end
+
+-- FIX v6.4: Chặn nhận nhầm Collection khi đang mở popup Confirm Stat Fusion hoặc HUD có chữ "Items" + nút "Cancel"
+local function isCollectionOpen(items)
+	if isFiltersModalOpen(items) or hasConfirmFusionPopup(items) then return false end
+	local hasCollectionExact = false
+	local hasItemsHeader = false
+	for _, it in ipairs(items) do
+		if textMatchesExact(it.texts, { "collection", "bộ sưu tập" }) then
+			hasCollectionExact = true
+		elseif textMatchesExact(it.texts, { "items" }) then
+			hasItemsHeader = true
+		end
+	end
+	if (not hasCollectionExact) and (not hasItemsHeader) then return false end
+
+	local hasSelect = (findButtonStrict(items, { "chọn", "select" }, nil, nil, 12) ~= nil)
+	local hasFilters = (findButtonStrict(items, { "filters", "bộ lọc" }, { "filters", "bộ lọc" }, nil, 20) ~= nil)
+	local hasCancel = (findButtonStrict(items, { "hủy", "cancel" }, nil, nil, 12) ~= nil)
+
+	if hasSelect or hasFilters then
+		return true
+	end
+	return hasCollectionExact and hasCancel
 end
 
 local function isStatPotentialScreen(items)
-	if isFiltersModalOpen(items) or isCollectionOpen(items) then
+	if isFiltersModalOpen(items) or isCollectionOpen(items) or hasConfirmFusionPopup(items) then
 		return false
 	end
 	for _, it in ipairs(items) do
@@ -1322,7 +1420,7 @@ local function isStatPotentialScreen(items)
 end
 
 local function isStatTransferScreen(items)
-	if isFiltersModalOpen(items) or isCollectionOpen(items) then
+	if isFiltersModalOpen(items) or isCollectionOpen(items) or hasConfirmFusionPopup(items) then
 		return false
 	end
 	local hasSacrifice, hasKeep = false, false
@@ -1475,67 +1573,6 @@ local function triggerTransferBoxOpenNoTouch(items, side)
 	end
 
 	addLog("Chặn mở " .. side .. ": không kích hoạt được '" .. realBtn.Name .. "' (" .. tostring(evUsed) .. ")")
-	return false
-end
-
--- ==================== DÒ & BẤM POPUP FUSE (FIX LỖI KHÔNG NHẤN FUSE) ====================
-local function findFuseButton(items)
-	local btn, it = findButtonStrict(
-		items,
-		{ "fuse", "hợp nhất", "confirm", "xác nhận" },
-		{ "fuse", "hợp nhất" },
-		{ "confirm stat fusion", "stat fusion", "transfer these stats", "stat transfer", "convert to a stat token" },
-		18
-	)
-	if btn and (not isCloseLikeButton(btn)) then
-		return btn, btn
-	end
-
-	-- Dự phòng: nếu nút Fuse là Frame/ImageLabel dùng InputBegan (không phải GuiButton)
-	for _, item in ipairs(items) do
-		if textMatchesExact(item.texts, { "fuse", "hợp nhất", "confirm", "xác nhận" }) then
-			local cur = item.obj
-			for _ = 1, 6 do
-				if not cur or cur == playerGui or cur == CoreGui then break end
-				if cur:IsA("GuiObject") and (not isCloseLikeButton(cur)) then
-					local sz = cur.AbsoluteSize
-					if sz.X >= 36 and sz.Y >= 20 and sz.X <= 420 and sz.Y <= 160 then
-						if cur:IsA("GuiButton") or countEventConns(cur, "InputBegan") > 0 or countEventConns(cur, "InputEnded") > 0 then
-							return cur, cur
-						end
-					end
-				end
-				cur = cur.Parent
-			end
-			local enc = findEnclosingButton(item.obj, item.x, item.y, 420, 160)
-			if enc and (not isCloseLikeButton(enc)) then
-				return enc, enc
-			end
-			return nil, item.obj
-		end
-	end
-
-	return nil, nil
-end
-
-local function hasConfirmFusionPopup(items)
-	if isStatTokenConvertPopup(items) then return false end
-	for _, it in ipairs(items) do
-		if textMatchesAny(it.texts, {
-			"confirm stat fusion",
-			"stat fusion",
-			"transfer these stats",
-			"confirm transfer",
-			"fuse stats",
-			"xác nhận chuyển",
-		}) then
-			return true
-		end
-	end
-	local btnFuse, tapObj = findFuseButton(items)
-	if btnFuse or tapObj then
-		return true
-	end
 	return false
 end
 
@@ -1832,6 +1869,9 @@ function Touch.tapButton(btn, label, verifyFn, preferTouch)
 	if not Touch.getVim() then
 		return false, "thiếu VirtualInputManager"
 	end
+	if verifyFn and verifyFn(btn) then
+		return true, "already_ok"
+	end
 	local primary, alt, ignoreInset, inset = Touch.getCoords(btn)
 	if not primary then
 		return false, "không lấy được tọa độ nút"
@@ -1949,6 +1989,10 @@ local function clickFuseSmart(btnFuse, tapObj)
 				end
 			end
 		end
+	end
+
+	if isPopupClosed() then
+		return true, "closed_before_touch"
 	end
 
 	-- 2) Fallback sang Touch (VirtualInputManager) nếu NO-TOUCH chưa đóng popup Fuse
@@ -3451,10 +3495,11 @@ local function stepTransferOnce()
 		end
 
 		if (not gotPopup) and Touch.getVim() then
-			Touch.tapButton(btnTransfer, "Transfer", function()
+			local okTrfT, infoTrfT = Touch.tapButton(btnTransfer, "Transfer", function()
 				return hasConfirmFusionPopup(scanVisibleLabels())
 			end, false)
-			gotPopup = hasConfirmFusionPopup(scanVisibleLabels())
+			addLog("Kết quả Touch Transfer: " .. tostring(okTrfT) .. " [" .. tostring(infoTrfT) .. "]")
+			gotPopup = okTrfT or hasConfirmFusionPopup(scanVisibleLabels())
 		end
 
 		if gotPopup then
@@ -3567,7 +3612,7 @@ do
 end
 
 statusLbl = Instance.new("TextLabel")
-statusLbl.Text = "v6.3 sẵn sàng (Giữ SSS đổi unit | Bấm hết SSS & Fuse) | Roll: 0"
+statusLbl.Text = "v6.4 sẵn sàng (Fix nhận popup Fuse | Chống chạy đè) | Roll: 0"
 statusLbl.Size = UDim2.new(1, -14, 0, 32)
 statusLbl.Position = UDim2.new(0, 7, 0, 38)
 statusLbl.BackgroundColor3 = Color3.fromRGB(30, 41, 59)
@@ -3710,7 +3755,7 @@ do
 	addCorner(logScroll, 6)
 
 	logLbl = Instance.new("TextLabel")
-	logLbl.Text = "Sẵn sàng (v6.3: Fix Fuse + Giữ unit SSS đổi unit khác + Chọn tất cả SSS khi Transfer)."
+	logLbl.Text = "Sẵn sàng (v6.4: Fix popup Confirm Stat Fusion chứa 'Stat Token' + chống chạy đè)."
 	logLbl.Size = UDim2.new(1, -10, 0, 0)
 	logLbl.Position = UDim2.new(0, 5, 0, 5)
 	logLbl.AutomaticSize = Enum.AutomaticSize.Y
@@ -3851,6 +3896,8 @@ end
 local function cleanup()
 	isRunning = false
 	isTransferRunning = false
+	runId = runId + 1
+	transferRunId = transferRunId + 1
 	for _, conn in ipairs(cleanupConns) do
 		pcall(function() conn:Disconnect() end)
 	end
@@ -3991,6 +4038,7 @@ end)
 
 local function stopLoop(reason)
 	isRunning = false
+	runId = runId + 1
 	ui.btnToggleRun.Text = "BẮT ĐẦU QUAY"
 	ui.btnToggleRun.BackgroundColor3 = Color3.fromRGB(21, 128, 61)
 	if reason then
@@ -4001,6 +4049,7 @@ end
 
 local function stopTransfer(reason)
 	isTransferRunning = false
+	transferRunId = transferRunId + 1
 	ui.btnToggleTransfer.Text = "BẮT ĐẦU CHUYỂN STAT"
 	ui.btnToggleTransfer.BackgroundColor3 = Color3.fromRGB(217, 119, 6)
 	if reason then
@@ -4029,20 +4078,23 @@ ui.btnToggleTransfer.MouseButton1Click:Connect(function()
 	end
 	if isRunning then stopLoop() end
 	isTransferRunning = true
+	transferRunId = transferRunId + 1
+	local myRunId = transferRunId
 	transferCount = 0
 	collectionFilteredOnce = false
 	didClearRetry = { KEEP = false, SACRIFICE = false }
 	pickingSide = "KEEP"
 	ui.btnToggleTransfer.Text = "DỪNG CHUYỂN STAT"
 	ui.btnToggleTransfer.BackgroundColor3 = Color3.fromRGB(185, 28, 28)
-	addLog("Bắt đầu Auto Stat Transfer v6.3 | Lọc kho: " .. getActiveTransferKey() .. " SSS (chuyển hết mọi SSS có)")
+	addLog("Bắt đầu Auto Stat Transfer v6.4 | Lọc kho: " .. getActiveTransferKey() .. " SSS (chuyển hết mọi SSS có)")
 
 	task.spawn(function()
 		local stalls = 0
 		local maxStalls = 5
 		for cycle = 1, cfg.transferMaxCycles do
-			if not isTransferRunning then break end
+			if (not isTransferRunning) or transferRunId ~= myRunId then break end
 			local ok, info = stepTransferOnce()
+			if (not isTransferRunning) or transferRunId ~= myRunId then break end
 			if not ok then
 				stalls = stalls + 1
 				setStatus("Chuyển: " .. transferCount .. " | " .. tostring(info))
@@ -4061,7 +4113,7 @@ ui.btnToggleTransfer.MouseButton1Click:Connect(function()
 				task.wait(cfg.transferStepDelay)
 			end
 		end
-		if isTransferRunning then
+		if isTransferRunning and transferRunId == myRunId then
 			stopTransfer("Hoàn tất lượt chuyển stat | Chuyển: " .. transferCount)
 		end
 	end)
@@ -4462,12 +4514,14 @@ ui.btnToggleRun.MouseButton1Click:Connect(function()
 
 	if isTransferRunning then stopTransfer() end
 	isRunning = true
+	runId = runId + 1
+	local myRunId = runId
 	rollCount = 0
 	switchCount = 0
 	keptCount = 0
 	ui.btnToggleRun.Text = "DỪNG QUAY"
 	ui.btnToggleRun.BackgroundColor3 = Color3.fromRGB(185, 28, 28)
-	addLog("Bắt đầu chạy v6.3 (Ra SSS -> giữ unit & chuyển unit khác) | Min %: " .. cfg.minPercent .. "%")
+	addLog("Bắt đầu chạy v6.4 (Ra SSS -> giữ unit & chuyển unit khác) | Min %: " .. cfg.minPercent .. "%")
 
 	task.spawn(function()
 		local rollStall = 0
@@ -4481,7 +4535,7 @@ ui.btnToggleRun.MouseButton1Click:Connect(function()
 
 		if cfg.autoFilter or cfg.autoTeleport then
 			local okInit, errInit = runInitialFilterAndPickFirst()
-			if not isRunning then return end
+			if (not isRunning) or runId ~= myRunId then return end
 			if okInit then
 				if cfg.autoFilter then
 					filterApplied = true
@@ -4494,6 +4548,7 @@ ui.btnToggleRun.MouseButton1Click:Connect(function()
 		end
 
 		local function handleSwitch(reason, isKeptSSS)
+			if (not isRunning) or runId ~= myRunId then return false end
 			if not cfg.autoSwitch then
 				stopLoop("Dừng: " .. reason .. " | Roll: " .. rollCount .. " | Giữ SSS: " .. keptCount)
 				return false
@@ -4512,6 +4567,7 @@ ui.btnToggleRun.MouseButton1Click:Connect(function()
 
 			local nextSlotIdx = 1 + keptHighWorthSkip
 			local ok, err, didFilter = switchToNextSlot(reason, not filterApplied, nextSlotIdx)
+			if (not isRunning) or runId ~= myRunId then return false end
 			if didFilter then
 				filterApplied = true
 			end
@@ -4530,6 +4586,7 @@ ui.btnToggleRun.MouseButton1Click:Connect(function()
 		end
 
 		local function doRollAction(items, pct, sig)
+			if (not isRunning) or runId ~= myRunId then return false end
 			local btnRoll, itRoll = findRerollButton(items)
 			if not btnRoll then
 				setStatus("Không tìm thấy nút Reroll / Quay lại!")
@@ -4547,9 +4604,9 @@ ui.btnToggleRun.MouseButton1Click:Connect(function()
 			return true
 		end
 
-		while isRunning do
+		while isRunning and runId == myRunId do
 			local items = scanVisibleLabels()
-			if not isRunning then break end
+			if (not isRunning) or runId ~= myRunId then break end
 
 			if isStatTokenConvertPopup(items) then
 				local btnCancel = findButtonStrict(items, { "cancel", "hủy", "no", "không" }, { "cancel", "hủy" }, nil, 15)
@@ -4612,4 +4669,4 @@ ui.btnToggleRun.MouseButton1Click:Connect(function()
 	end)
 end)
 
-addLog("Đã tải bản chính v6.3 (Fix bấm Fuse + Giữ SSS đổi unit khác + Chọn tất cả dòng SSS khi Transfer).")
+addLog("Đã tải bản chính v6.4 (Fix nhận popup Fuse chứa 'Stat Token' + chống chạy đè luồng).")
