@@ -1,4 +1,3 @@
--- [KHUNG BAT LOI] Hien chu "dang nap" ngay khi script bat dau chay; neu loi se hien tren man hinh + copy vao clipboard
 local __function_ok = pcall(function()
 local pgx = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
 local g = Instance.new("ScreenGui")
@@ -14,7 +13,7 @@ l.Position = UDim2.new(0, 60, 0, 40)
 l.BackgroundColor3 = Color3.fromRGB(21, 128, 61)
 l.TextColor3 = Color3.new(1, 1, 1)
 l.TextSize = 13
-l.Text = "v6.13 dang nap..."
+l.Text = "v6.16 dang nap..."
 l.Parent = g
 task.delay(5, function() pcall(function() g:Destroy() end) end)
 end)
@@ -77,6 +76,7 @@ transferRng = true,
 requireTradeable = true,
 transferMaxCycles = 90,
 transferStepDelay = 0.45,
+route = 0, -- 0: tắt | 1: chạy tới khi mọi unit đủ 3 SSS hoặc hết token ghép được
 multiMode = false, -- true: token có 2-3 SSS thì chuyển hết các SSS đó cùng lúc; lọc unit KEEP chưa có SSS ở các stat đó
 autoStat = false, -- true: nếu stat đã chọn không hợp thì tự chọn stat khác mà token có SSS và unit KEEP còn thiếu
 keepFixed = nil, -- nil: tự chạy lần lượt các nhóm | số: chỉ chạy đúng nhóm đó
@@ -135,7 +135,7 @@ local pickingSide = "KEEP" -- "KEEP" hoặc "SACRIFICE"
 local detectedToggleEvent = nil
 local detectedSelectEvent = nil
 local logEntries = {}
-local MAX_LOGS = 90
+local MAX_LOGS = 400
 local cleanupConns = {}
 local screenGui = nil
 local statusLbl = nil
@@ -150,7 +150,7 @@ if #logEntries > MAX_LOGS then
 table.remove(logEntries)
 end
 if logLbl then
-logLbl.Text = table.concat(logEntries, "\n")
+logLbl.Text = table.concat(logEntries, "\n", 1, math.min(#logEntries, 40))
 end
 end
 local function setStatus(msg)
@@ -1129,7 +1129,7 @@ local isWanted =
 (lineKey == "DMG" and cfg.targetDmg) or
 (lineKey == "SPA" and cfg.targetSpa) or
 (lineKey == "RNG" and cfg.targetRng) or
-(lineKey == "ANY" and (cfg.targetDmg or cfg.targetSpa or cfg.targetRng))
+(lineKey == "ANY" and cfg.targetDmg and cfg.targetSpa and cfg.targetRng)
 if isWanted then
 table.insert(matchedNames, lineName)
 end
@@ -1733,6 +1733,13 @@ math.floor(inset.X),
 math.floor(inset.Y)
 ))
 local baseModes = preferTouch and CONVERT_TOUCH_MODES or SLOT_TOUCH_MODES
+if ignoreInset and alt then
+local sorted = {}
+for _, e in ipairs(baseModes) do if e.alt then table.insert(sorted, e) end end
+for _, e in ipairs(baseModes) do if not e.alt then table.insert(sorted, e) end end
+baseModes = sorted
+end
+local preOk = (verifyFn and verifyFn(btn)) and true or false
 local tries = {}
 if Touch.detected then
 table.insert(tries, Touch.detected)
@@ -1772,7 +1779,9 @@ end
 return (not btn.Parent) or (not isHierarchyVisible(btn))
 end, 0.72, 0.16)
 if okVerify then
+if not preOk then
 Touch.detected = { mode = entry.mode, alt = entry.alt }
+end
 return true, info
 end
 end
@@ -2951,6 +2960,11 @@ PM.armed = {} -- các dòng stat script đã bấm chọn ở SACRIFICE (game ch
 PM.keepFromList = false -- true: unit KEEP hiện tại do script chọn từ danh sách Collection
 PM.keepGrades = nil -- hạng THẬT của unit KEEP (đọc lúc chọn; màn Transfer hiện hạng xem trước khi đã chọn dòng)
 PM.tokMis = 0
+PM.busy = false -- đang chạy 1 bước (chặn 2 vòng lặp chạy chồng nhau)
+PM.stop = false -- người dùng vừa bấm DỪNG: không bấm Transfer/Fuse nữa
+PM.runId = 0
+PM.rollId = 0
+PM.clearTry = 0
 function PM.reqList(key)
 if PM.profStat ~= key then
 PM.profStat = key
@@ -2986,7 +3000,110 @@ local MGROUPS = {
 { "DMG", "SPA" },
 }
 PM.mGroup = 1
+function PM.isMulti() return cfg.multiMode or cfg.route > 0 end
+local ROUTE = {
+{ { "DMG", "SPA", "RNG" }, {} },
+{ { "DMG", "SPA" }, { "RNG" } },
+{ { "DMG", "RNG" }, { "SPA" } },
+{ { "SPA", "RNG" }, { "DMG" } },
+{ { "SPA" }, { "DMG", "RNG" } },
+{ { "DMG" }, { "SPA", "RNG" } },
+{ { "RNG" }, { "DMG", "SPA" } },
+{ { "SPA", "RNG" }, {} },
+{ { "DMG", "RNG" }, {} },
+{ { "DMG", "SPA" }, {} },
+{ { "SPA" }, { "RNG" } },
+{ { "DMG" }, { "RNG" } },
+{ { "RNG" }, { "SPA" } },
+{ { "RNG" }, { "DMG" } },
+{ { "SPA" }, { "DMG" } },
+{ { "DMG" }, { "SPA" } },
+{ { "RNG" }, {} },
+{ { "DMG" }, {} },
+{ { "SPA" }, {} },
+}
+do
+local full, part = {}, {}
+local toks = { { "DMG", "SPA" }, { "DMG", "RNG" }, { "SPA", "RNG" }, { "DMG", "SPA", "RNG" } }
+local units = { { "DMG", "SPA" }, { "DMG", "RNG" }, { "SPA", "RNG" }, { "DMG" }, { "SPA" }, { "RNG" } }
+for _, tk in ipairs(toks) do
+for _, un in ipairs(units) do
+local has, move = {}, {}
+for _, k in ipairs(un) do has[k] = true end
+for _, k in ipairs(tk) do
+if not has[k] then table.insert(move, k) end
+end
+if #move > 0 and #move < #tk then
+table.insert((#move + #un == 3) and full or part, { tk, un, move })
+end
+end
+end
+for _, st in ipairs(full) do table.insert(ROUTE, st) end
+for _, st in ipairs(part) do table.insert(ROUTE, st) end
+end
+PM.stage = nil -- chặng hiện tại; nil sau khi đã bắt đầu = hết việc
+PM.noTok, PM.noUnit = {}, {} -- loại token / loại unit đã hết
+local function setKey(...)
+local has = {}
+for _, l in ipairs({ ... }) do
+for _, k in ipairs(l) do has[k] = true end
+end
+local out = {}
+for _, k in ipairs({ "DMG", "SPA", "RNG" }) do
+if has[k] then table.insert(out, k) end
+end
+return #out > 0 and table.concat(out, "+") or "0"
+end
+local function unitText(key) return key == "0" and "unit chưa có SSS" or ("unit có SSS " .. key) end
+function PM.pickStage(why)
+local old = PM.stage
+PM.stage = nil
+for i, st in ipairs(ROUTE) do
+if not PM.noTok[setKey(st[1])] and not PM.noUnit[setKey(st[2])] then
+PM.stage = i
+break
+end
+end
+if PM.stage and PM.stage ~= old then
+local st = ROUTE[PM.stage]
+addLog("ROUTE: " .. (why and (why .. " -> ") or "") .. "token " .. setKey(st[1]) .. " cho " .. unitText(setKey(st[2]))
+.. (st[3] and (" (chỉ chuyển " .. setKey(st[3]) .. ")") or ""))
+end
+return PM.stage ~= nil
+end
+function PM.routeReset()
+PM.noTok, PM.noUnit = {}, {}
+PM.stage = nil
+if cfg.route > 0 then PM.pickStage() end
+end
+function PM.routeFused()
+if cfg.route == 0 or not PM.stage then return end
+local st = ROUTE[PM.stage]
+PM.noUnit[setKey(st[1], st[2])] = nil
+PM.pickStage()
+end
+function PM.moveList()
+if cfg.route > 0 then
+local st = ROUTE[PM.stage or 1]
+return st[3] or st[1]
+end
+return (PM.mList())
+end
+function PM.routeSummary()
+local t = {}
+for k in pairs(PM.noTok) do table.insert(t, k) end
+table.sort(t)
+if #t == 0 then return "không còn unit nào thiếu SSS trong bộ lọc" end
+return "token đã hết: " .. table.concat(t, ", ")
+end
+function PM.keepReq()
+if cfg.route == 0 or not PM.stage then return nil end
+local set = {}
+for _, k in ipairs(ROUTE[PM.stage][2]) do set[k] = true end
+return set
+end
 function PM.mList()
+if cfg.route > 0 then return ROUTE[PM.stage or 1][1], #ROUTE end
 if PM.mGroup > #MGROUPS then PM.mGroup = #MGROUPS end
 if PM.mGroup < 1 then PM.mGroup = 1 end
 return MGROUPS[PM.mGroup], #MGROUPS
@@ -3000,10 +3117,23 @@ function PM.mText()
 return table.concat((PM.mList()), "+") .. " SSS"
 end
 function PM.wantTokKey(key)
-if cfg.multiMode then return "M" .. PM.mGroup end
+if cfg.route > 0 then return "T" .. setKey((PM.mList())) end
+if PM.isMulti() then return "M" .. PM.mGroup end
 return key
 end
-function PM.nextMGroup(why)
+function PM.nextMGroup(why, kind)
+if cfg.route > 0 then
+local st = ROUTE[PM.stage or 1]
+if kind == "token" then
+PM.noTok[setKey(st[1])] = true
+why = "hết token " .. setKey(st[1])
+else
+PM.noUnit[setKey(st[2])] = true
+why = "hết " .. unitText(setKey(st[2]))
+end
+PM.pickStage(why)
+return true
+end
 local _, total = PM.mList()
 if PM.mGroup < total then
 PM.mGroup = PM.mGroup + 1
@@ -3011,6 +3141,7 @@ PM.skipCount = 0
 PM.keepKey = nil
 PM.tokKey = nil
 PM.keepGrades = nil
+PM.keepFromList = false
 PM.armed = {}
 transferUnitFilterApplied = false
 transferTokenFilterApplied = false
@@ -3020,7 +3151,10 @@ end
 return false
 end
 function PM.wantKeepKey(key)
-if cfg.multiMode then
+if cfg.route > 0 then
+return "K" .. setKey(ROUTE[PM.stage or 1][2]) .. (cfg.requireTradeable and "T" or "")
+end
+if PM.isMulti() then
 return "M" .. PM.mGroup .. (cfg.requireTradeable and "T" or "")
 end
 local k = key .. (cfg.requireTradeable and "T" or "")
@@ -3137,33 +3271,35 @@ addLog("Bấm " .. resetName .. " bộ lọc cũ (" .. label .. ")")
 fireButtonNoTouch(reset)
 task.wait(0.35)
 end
-if side == "KEEP" and cfg.requireTradeable then
+local function setTradeable()
 local tb = findTradeableButton(win)
-if tb then
-local ok = toggleFilterNoTouch(tb, true, function() return isFilterOptionActive(tb) end)
-addLog("Tradeable (KEEP): " .. (ok and "ĐÃ BẬT" or "CHƯA BẬT ĐƯỢC"))
-else
-addLog("Không tìm thấy nút Tradeable trong Filters (KEEP)")
+if not tb then return false, "không tìm thấy nút" end
+return toggleFilterNoTouch(tb, true, function() return isFilterOptionActive(tb) end), "không bật được"
 end
-end
+if side == "KEEP" and cfg.requireTradeable then setTradeable() end
 local list = chips(win)
 if #list == 0 then return false, "Không thấy ô Stat Grades (" .. label .. ")" end
 local reqSet = {}
-if side == "KEEP" and cfg.keepBySSS then
+if side == "KEEP" and cfg.keepBySSS and not PM.isMulti() then
 reqSet = PM.reqSet(key)
 local _, total = PM.reqList(key)
 addLog("Lọc KEEP theo SSS có sẵn - nhóm " .. PM.profile .. "/" .. total .. ": " .. PM.profileText(key))
 end
 local mset = {}
-if cfg.multiMode then
+if PM.isMulti() then
 mset = PM.mSet()
+if cfg.route == 0 then
 addLog("Lọc theo token nhiều SSS - nhóm " .. PM.mGroup .. ": " .. PM.mText() .. " (" .. label .. ")")
 end
+end
 local toggled, failed, onAfter = 0, 0, 0
-for _, c in ipairs(list) do
+local routeReq = PM.keepReq()
+local function wantChip(c)
 local wantOn
-if cfg.multiMode then
-if side == "KEEP" then
+if PM.isMulti() then
+if side == "KEEP" and routeReq then
+wantOn = ((c.grade == "SSS") == (routeReq[c.key] == true))
+elseif side == "KEEP" then
 if mset[c.key] then wantOn = (c.grade ~= "SSS") else wantOn = true end
 else
 wantOn = ((c.grade == "SSS") == (mset[c.key] == true))
@@ -3177,14 +3313,31 @@ end
 else
 wantOn = (c.grade == "SSS" and c.key == key)
 end
+return wantOn
+end
+for pass = 1, 2 do
+failed = 0
+for _, c in ipairs(list) do
+local wantOn = wantChip(c)
 if isFilterOptionActive(c.btn) ~= wantOn then
 local ok = toggleFilterNoTouch(c.btn, wantOn, function() return isFilterOptionActive(c.btn) end)
 if ok then toggled = toggled + 1 else failed = failed + 1 end
 end
+end
+if pass == 1 then task.wait(0.25) end
+end
+for _, c in ipairs(list) do
 if isFilterOptionActive(c.btn) then onAfter = onAfter + 1 end
 end
+if side == "KEEP" and cfg.requireTradeable then
+local okT, whyT = setTradeable()
+if not okT then
+return false, "Tradeable: " .. tostring(whyT) .. " - chưa lọc được unit Tradeable (tắt nút Tradeable nếu không cần)"
+end
+addLog("Tradeable (KEEP): ĐÃ BẬT")
+end
 addLog(string.format("Stat Grades (%s%s): %d chip | bật %d | đổi %d%s", label,
-(side == "SACRIFICE" and not cfg.multiMode) and (" - chỉ " .. key .. " SSS") or "", #list, onAfter, toggled,
+(side == "SACRIFICE" and not PM.isMulti()) and (" - chỉ " .. key .. " SSS") or "", #list, onAfter, toggled,
 failed > 0 and (" | lỗi " .. failed) or ""))
 local apply = sub(win, "Footer/Buttons/Apply")
 if not apply then return false, "Không thấy nút Apply (" .. label .. ")" end
@@ -3235,9 +3388,10 @@ end
 local function stepFuse()
 local yes = findFusePrompt()
 if not yes then return true, "prompt_gone" end
+if PM.stop then return false, "Đã bấm DỪNG - chưa bấm Fuse" end
 for attempt = 1, 3 do
 addLog("Confirm Stat Fusion -> Fuse lần " .. attempt .. "/3")
-local ok = press(yes, "Fuse", function() return findFusePrompt() == nil end, 1.4)
+local ok = press(yes, "Fuse", function() return findFusePrompt() == nil end, 1.4, "touch")
 if ok then
 collectionFilteredOnce = false
 didClearRetry = { KEEP = false, SACRIFICE = false }
@@ -3247,7 +3401,16 @@ PM.repick = 0
 PM.armed = {}
 PM.keepGrades = nil
 PM.keepFromList = false
-addLog("Fuse hoàn tất: popup đã đóng")
+local done = waitUntil(function()
+local left = RC() and RC():FindFirstChild("Left")
+return left and sideEmpty(left)
+end, 6, 0.15)
+if not done then
+addLog("Popup đã đóng nhưng token vẫn còn trong ô Sacrifice -> chưa tính là đã chuyển")
+return true, "fuse_unconfirmed"
+end
+addLog("Fuse hoàn tất: token đã dùng")
+PM.routeFused()
 return true, "fused"
 end
 yes = findFusePrompt() or yes
@@ -3256,7 +3419,7 @@ end
 return false, "Fuse chưa hoàn tất: popup vẫn còn sau 3 lần thử"
 end
 function PM.findUseBtn(win)
-local WANT = { ["use"] = true, ["select"] = true, ["use at stat transfer"] = true }
+local WANT = { ["use"] = true, ["select"] = true, ["use at stat transfer"] = true, ["chọn"] = true, ["dùng"] = true, ["sử dụng"] = true }
 local best, bestY = nil, -1
 for _, d in ipairs(win:GetDescendants()) do
 if d:IsA("GuiButton") and isGuiVisible(d) then
@@ -3298,17 +3461,24 @@ return true, "opened_token_filter"
 end
 local grid = sub(win, "GridPanel/Clip/Grid")
 if not grid then return false, "Không thấy lưới Items" end
-local card, n = firstCard(grid, function(d) return d.Parent and d.Parent.Name == "Pop" end)
+local function isTokenCard(d) return d.Parent and d.Parent.Name == "Pop" end
+local card, n = firstCard(grid, isTokenCard)
 if not card then
-if cfg.multiMode and PM.nextMGroup("Hết token nhóm này") then
+waitUntil(function()
+card, n = firstCard(grid, isTokenCard)
+return card ~= nil
+end, 1.5, 0.2)
+end
+if not card then
+if PM.isMulti() and PM.nextMGroup("Hết token nhóm này", "token") then
 return true, "next_group"
 end
-return false, "Hết Stat Token " .. (cfg.multiMode and PM.mText() or (key .. " SSS")) .. " (lưới trống)"
+return false, "Hết Stat Token " .. (PM.isMulti() and PM.mText() or (key .. " SSS")) .. " (lưới trống)"
 end
 local rowName = ROWNAME[key]
 addLog("Chọn token đầu tiên (" .. n .. " token)")
 local function gradeOk()
-if cfg.multiMode then
+if PM.isMulti() then
 for _, k in ipairs((PM.mList())) do
 if itemGrade(ROWNAME[k]) ~= "SSS" then return false end
 end
@@ -3316,19 +3486,24 @@ return true
 end
 return itemGrade(rowName) == "SSS"
 end
+local wasOk = gradeOk()
 selectCard(card, gradeOk)
+if wasOk then task.wait(0.4) end
 if not gradeOk() then
 waitUntil(gradeOk, 1.0, 0.15)
 end
 if not gradeOk() then
-return false, "Token đầu không có " .. rowName .. " SSS (đọc '" .. itemGrade(rowName) .. "') - kiểm tra bộ lọc token"
+return false, string.format("Token đầu không đúng %s (đọc DMG=%s SPA=%s RNG=%s) - kiểm tra bộ lọc token",
+PM.isMulti() and PM.mText() or (rowName .. " SSS"), itemGrade("Damage"), itemGrade("SPA"), itemGrade("Range"))
 end
-local use = sub(win, "Right/Actions/UseAtStatTransfer/Button")
+local use = sub(win, "Right/Actions/Select/Button")
+if not (use and isGuiVisible(use)) then
+use = sub(win, "Right/Actions/UseAtStatTransfer/Button")
+end
 if not (use and isGuiVisible(use)) then
 use = PM.findUseBtn(win)
 end
 if not use then return false, "Không thấy nút Use/Select của token" end
-addLog("Nút xác nhận token: " .. use:GetFullName())
 if not press(use, "Use", function() return not itemsOpen() end, 1.6, "touch") then
 return false, "Bấm Use/Select nhưng cửa sổ Items chưa đóng"
 end
@@ -3360,8 +3535,18 @@ end
 end
 return a
 end
+function PM.routeBad(g)
+local req = PM.keepReq()
+if not req then return nil end
+for k, rn in pairs(ROWNAME) do
+if req[k] and g[k] ~= "SSS" then return "chưa SSS " .. rn end
+if (not req[k]) and g[k] == "SSS" then return "đã SSS " .. rn end
+end
+return nil
+end
 function PM.keepBad(g, key)
-if cfg.multiMode then
+if cfg.route > 0 then return PM.routeBad(g) end
+if PM.isMulti() then
 for _, k in ipairs((PM.mList())) do
 if g[k] == "SSS" then return "đã SSS " .. ROWNAME[k] end
 end
@@ -3425,7 +3610,7 @@ end, 1.2, 0.2)
 end
 local card = list[PM.skipCount + 1]
 if not card then
-if cfg.keepBySSS and not cfg.keepFixed then
+if cfg.keepBySSS and not cfg.keepFixed and not PM.isMulti() then
 local _, total = PM.reqList(key)
 if PM.profile < total then
 PM.profile = PM.profile + 1
@@ -3436,7 +3621,7 @@ addLog("Hết unit nhóm này -> sang nhóm " .. PM.profile .. "/" .. total .. "
 return true, "next_profile"
 end
 end
-if cfg.multiMode and PM.nextMGroup("Hết unit KEEP hợp nhóm này") then
+if PM.isMulti() and PM.nextMGroup("Hết unit KEEP hợp nhóm này", "unit") then
 return true, "next_group"
 end
 return false, "Hết unit KEEP phù hợp bộ lọc (đã bỏ qua " .. PM.skipCount .. ")"
@@ -3458,6 +3643,14 @@ local g = PM.ovGrades()
 if g then
 local bad = PM.keepBad(g, key)
 if bad then
+waitUntil(function()
+local g2 = PM.ovRead()
+if g2 then g = g2 end
+bad = PM.keepBad(g, key)
+return not bad
+end, 1.0, 0.15)
+end
+if bad then
 PM.skipCount = PM.skipCount + 1
 if PM.skipCount > 60 then return false, "Đã bỏ qua quá nhiều unit KEEP - dừng" end
 addLog(string.format("Bỏ qua unit (%s) [DMG=%s SPA=%s RNG=%s] - đã bỏ qua %d", bad, g.DMG, g.SPA, g.RNG, PM.skipCount))
@@ -3477,13 +3670,13 @@ if bt == "" then
 local tl = sel:FindFirstChildWhichIsA("TextLabel", true)
 bt = T(tl)
 end
-if string.find(bt, "equip", 1, true) then
+if string.find(bt, "equip", 1, true) or string.find(bt, "trang bị", 1, true) then
 return false, "Nút đang là '" .. bt .. "' (không phải Select) - Collection không mở từ Stat Transfer, dừng để tránh trang bị tướng"
 end
 if not fuseOpen() then
 addLog("Lưu ý: không thấy màn Stat Transfer phía sau, nhưng nút ghi '" .. bt .. "' nên vẫn bấm")
 end
-if bt ~= "select" and not string.find(bt, "select", 1, true) and not string.find(bt, "pick", 1, true) then
+if bt ~= "select" and not string.find(bt, "select", 1, true) and not string.find(bt, "pick", 1, true) and bt ~= "chọn" then
 return false, "Nút Collection ghi '" .. bt .. "' (không phải Select) - dừng để tránh trang bị tướng"
 end
 if not press(sel, "Select", function() return not colOpen() end, 1.6, "touchonly") then
@@ -3494,6 +3687,7 @@ end
 local function openSlot(side, opener, name)
 local hit = sub(side, "Slot/Box/Hit")
 if not hit then return false, "Không thấy ô " .. name end
+if opener == itemsOpen then PM.tabDone = false end
 if not press(hit, name, opener, 1.6, "touch") then
 return false, "Bấm ô " .. name .. " nhưng cửa sổ chọn không mở"
 end
@@ -3552,6 +3746,43 @@ end
 local ok2 = fireButtonNoTouch(btn, "Activated", false, true)
 return ok2 and true or false
 end
+local function gradesReady(side)
+for _, rn in pairs(ROWNAME) do
+if not string.match(gradeOf(side, rn), "^[A-Z]+[%+%-]?$") then return false end
+end
+return true
+end
+local function rowPicked(sac, k)
+local g = gradeOf(sac, ROWNAME[k])
+local box = sub(sac, ROWNAME[k] .. "/Card/Content/Texts")
+if g == "" or g == "-" or not box then return false end
+for _, l in ipairs(box:GetChildren()) do
+local t = TU(l)
+if #t > #g + 1 and string.sub(t, 1, #g + 1) == g .. " " then return true end
+end
+return false
+end
+local function clearRows(sac)
+local picked = {}
+for k in pairs(ROWNAME) do
+if rowPicked(sac, k) then table.insert(picked, k) end
+end
+local c = selCount()
+if #picked == 0 or (c and c ~= #picked) then return false end
+addLog("Bỏ chọn dòng có sẵn: " .. table.concat(picked, "+"))
+for _, k in ipairs(picked) do
+local hit = sub(sac, ROWNAME[k] .. "/Card/Hit")
+if hit then clickRowOnce(hit) end
+waitUntil(function() return not rowPicked(sac, k) end, 1.2, 0.1)
+end
+PM.armed = {}
+return waitUntil(function() return not feeOn() end, 1.5, 0.1) and true or false
+end
+local function isToken(sac)
+if string.find(T(sac:FindFirstChild("Sub")), "used up", 1, true) then return true end
+local tk = sub(sac, "Slot/Box/Holder/stat_token")
+return tk ~= nil and isHierarchyVisible(tk)
+end
 local function checkPreselected(list)
 local inList = {}
 for _, k in ipairs(list) do inList[k] = true end
@@ -3608,23 +3839,46 @@ local ok, err = openSlot(keep, colOpen, "KEEP")
 if not ok then return false, err end
 return true, "opened_keep"
 end
-if not PM.keepGrades then
-if feeOn() then
-return false, "Không biết hạng thật của unit KEEP (đang có dòng chọn sẵn nên màn hình hiện hạng xem trước) - bỏ chọn dòng rồi chạy lại"
+if feeOn() and next(PM.armed) == nil and not clearRows(sac) then
+return false, "Đang có dòng stat chọn sẵn mà không tự bỏ chọn được - bấm bỏ chọn dòng đó rồi chạy lại"
+end
+if not feeOn() then
+PM.armed = {}
+local ov = PM.keepGrades
+waitUntil(function()
+if not gradesReady(keep) then return false end
+if not ov then return true end
+for k, rn in pairs(ROWNAME) do
+if gradeOf(keep, rn) ~= ov[k] then return false end
+end
+return true
+end, 1.5, 0.1)
+if not gradesReady(keep) then
+return false, "Chưa đọc được hạng stat của unit KEEP"
 end
 local gt = {}
 for k, rn in pairs(ROWNAME) do gt[k] = gradeOf(keep, rn) end
 PM.keepGrades = gt
+elseif not PM.keepGrades then
+return false, "Không biết hạng thật của unit KEEP - bỏ chọn dòng stat rồi chạy lại"
 end
 local keepS = {}
 for k, g in pairs(PM.keepGrades) do
 if g == "SSS" then keepS[k] = true end
 end
+if keepS.DMG and keepS.SPA and keepS.RNG then
+return skipKeep(keep, "đã đủ 3 SSS")
+end
+if not sideEmpty(sac) then
+waitUntil(function() return gradesReady(sac) end, 1.5, 0.1)
+end
 local wantList
-if cfg.multiMode then
+if PM.isMulti() then
 local list = PM.mList()
 local set = PM.mSet()
-for _, k in ipairs(list) do
+local badR = cfg.route > 0 and PM.routeBad(PM.keepGrades)
+if badR then return skipKeep(keep, badR) end
+for _, k in ipairs(PM.moveList()) do
 if keepS[k] then return skipKeep(keep, "đã SSS " .. ROWNAME[k]) end
 end
 if sideEmpty(sac) then
@@ -3635,7 +3889,7 @@ if not ok then return false, err end
 return true, "opened_sacrifice"
 end
 local sacSub = T(sac:FindFirstChild("Sub"))
-if not string.find(sacSub, "used up", 1, true) then
+if not isToken(sac) then
 return false, "SACRIFICE không phải Stat Token (Sub='" .. sacSub .. "') - dừng để tránh mất unit"
 end
 local tokS = sssSet(sac)
@@ -3654,7 +3908,7 @@ if not ok then return false, err end
 return true, "reopened_sacrifice"
 end
 PM.tokMis = 0
-wantList = list
+wantList = PM.moveList()
 else
 if cfg.keepBySSS then
 for k in pairs(PM.reqSet(key)) do
@@ -3674,7 +3928,7 @@ if not ok then return false, err end
 return true, "opened_sacrifice"
 end
 local sacSub = T(sac:FindFirstChild("Sub"))
-if not string.find(sacSub, "used up", 1, true) then
+if not isToken(sac) then
 return false, "SACRIFICE không phải Stat Token (Sub='" .. sacSub .. "') - dừng để tránh mất unit"
 end
 local useKey = key
@@ -3696,13 +3950,24 @@ end
 wantList = { useKey }
 end
 if not checkPreselected(wantList) then
+if PM.clearTry < 3 and clearRows(sac) then
+PM.clearTry = PM.clearTry + 1
+return true, "cleared_rows"
+end
 return false, "Đang có dòng stat được chọn sẵn không phải do script - hãy bỏ chọn dòng đó rồi chạy lại"
 end
 local okArm, errArm = armRows(sac, wantList)
 if not okArm then return false, errArm end
+PM.clearTry = 0
+for _, k in ipairs(wantList) do
+if not waitUntil(function() return gradeOf(keep, ROWNAME[k]) == "SSS" end, 1.5, 0.1) then
+return false, "Xem trước bên KEEP không ra SSS ở " .. ROWNAME[k] .. " (đọc '" .. gradeOf(keep, ROWNAME[k]) .. "') - không bấm Transfer"
+end
+end
 addLog("Phí Transfer: " .. feeText() .. " | chuyển " .. table.concat(wantList, "+"))
 local tbtn = sub(RC(), "Footer/Transfer/Button")
 if not tbtn then return false, "Không thấy nút Transfer" end
+if PM.stop then return false, "Đã bấm DỪNG - chưa bấm Transfer" end
 addLog("Bấm Transfer")
 lastTransferClickAt = os.clock()
 local got = press(tbtn, "Transfer", function() return findFusePrompt() ~= nil end, 3.5)
@@ -3713,6 +3978,9 @@ return true, "confirm_popup"
 end
 function PM.step()
 if findFusePrompt() then return stepFuse() end
+if cfg.route > 0 and not PM.stage then
+return false, "Hết việc: ROUTE không còn cặp nào ghép được (" .. PM.routeSummary() .. ")"
+end
 if itemFilterOpen() then return applyFilter("SACRIFICE") end
 if colFilterOpen() then return applyFilter("KEEP") end
 if itemsOpen() then return stepItems() end
@@ -3991,15 +4259,24 @@ end
 return false, "Hãy mở Stat Transfer hoặc Collection trước khi chạy"
 end
 local function stepTransferOnce()
+if PathMode.busy then return false, "Bước trước chưa chạy xong" end
+PathMode.busy = true
+local ok, a, b
 if cfg.usePathMode ~= false and PathMode.available() then
-local ok, a, b = pcall(PathMode.step)
-if not ok then
-addLog("Path mode lỗi: " .. tostring(a) .. " -> dùng chế độ quét chữ")
-return stepTransferLegacy()
+ok, a, b = pcall(function()
+for _ = 1, 8 do
+local r, info = PathMode.step()
+if r ~= nil then return r, info end
+task.wait(0.25)
 end
-if a ~= nil then return a, b end
+return false, "Hãy mở màn Stat Transfer trước khi chạy"
+end)
+else
+ok, a, b = pcall(stepTransferLegacy)
 end
-return stepTransferLegacy()
+PathMode.busy = false
+if not ok then return false, "LỖI SCRIPT: " .. tostring(a) end
+return a, b
 end
 screenGui = Instance.new("ScreenGui")
 screenGui.Name = UI_NAME
@@ -4045,7 +4322,7 @@ fabBtn = makeBtn(screenGui, "BOT", Color3.fromRGB(109, 40, 217), UDim2.new(0, 48
 addCorner(fabBtn, 24)
 fabBtn.Visible = false
 mainFrame = Instance.new("Frame")
-mainFrame.Size = UDim2.new(0, 316, 0, 400)
+mainFrame.Size = UDim2.new(0, 316, 0, 432)
 mainFrame.Position = UDim2.new(0, 12, 0, 16)
 mainFrame.BackgroundColor3 = Color3.fromRGB(17, 24, 39)
 mainFrame.BackgroundTransparency = 0.06
@@ -4173,6 +4450,8 @@ ui.btnAutoStat = makeBtn(ui.pageTrf, "Tự chọn stat khi không hợp: TẮT",
 ui.btnAutoStat.TextSize = 10
 ui.btnMulti = makeBtn(ui.pageTrf, "Token nhiều SSS: TẮT (chuyển 1 stat)", Color3.fromRGB(71, 85, 105), UDim2.new(1, 0, 0, 26), UDim2.new(0, 0, 0, 258))
 ui.btnMulti.TextSize = 10
+ui.btnRoute = makeBtn(ui.pageTrf, "ROUTE đủ 3 SSS cho mọi unit: TẮT", Color3.fromRGB(71, 85, 105), UDim2.new(1, 0, 0, 26), UDim2.new(0, 0, 0, 288))
+ui.btnRoute.TextSize = 10
 ui.btnTestSelect.TextSize = 10
 ui.btnTouchToggle.TextSize = 10
 ui.btnTelePadManual.TextSize = 10
@@ -4272,8 +4551,8 @@ end)
 addStepperRow(144, "Chờ bước lọc (s):", function() return string.format("%.2f", cfg.filterDelay) end, function(d)
 cfg.filterDelay = math.max(0.25, math.floor((cfg.filterDelay + d * 0.1) * 100 + 0.5) / 100)
 end)
-addStepperRow(180, "Số bước chuyển max:", function() return cfg.transferMaxCycles end, function(d)
-cfg.transferMaxCycles = math.max(9, cfg.transferMaxCycles + d * 9)
+addStepperRow(180, "Số lần chuyển max:", function() return cfg.transferMaxCycles end, function(d)
+cfg.transferMaxCycles = math.max(5, cfg.transferMaxCycles + d * 5)
 end)
 local function clampPosition(target, xOff, yOff)
 local cam = workspace.CurrentCamera
@@ -4330,6 +4609,9 @@ end
 local function cleanup()
 isRunning = false
 isTransferRunning = false
+PathMode.stop = true
+PathMode.runId = PathMode.runId + 1
+PathMode.rollId = PathMode.rollId + 1
 for _, conn in ipairs(cleanupConns) do
 pcall(function() conn:Disconnect() end)
 end
@@ -4464,6 +4746,8 @@ end
 end
 local function stopTransfer(reason)
 isTransferRunning = false
+PathMode.stop = true
+PathMode.runId = PathMode.runId + 1
 ui.btnToggleTransfer.Text = "BẮT ĐẦU CHUYỂN STAT"
 ui.btnToggleTransfer.BackgroundColor3 = Color3.fromRGB(217, 119, 6)
 if reason then
@@ -4472,7 +4756,12 @@ addLog(reason)
 end
 end
 ui.btnStepTransfer.MouseButton1Click:Connect(function()
+if isTransferRunning then
+setStatus("Đang chạy tự động - bấm DỪNG trước khi chạy 1 bước")
+return
+end
 task.spawn(function()
+PathMode.stop = false
 local ok, info = stepTransferOnce()
 if ok then
 if info == "fused" then transferCount = transferCount + 1 end
@@ -4490,6 +4779,15 @@ return
 end
 if isRunning then stopLoop() end
 isTransferRunning = true
+PathMode.runId = PathMode.runId + 1
+local myRun = PathMode.runId
+local function alive() return isTransferRunning and PathMode.runId == myRun end
+ui.btnToggleTransfer.Text = "DỪNG CHUYỂN STAT"
+ui.btnToggleTransfer.BackgroundColor3 = Color3.fromRGB(185, 28, 28)
+task.spawn(function()
+waitUntil(function() return (not PathMode.busy) or (not alive()) end, 30, 0.1)
+if not alive() then return end
+PathMode.stop = false
 transferCount = 0
 collectionFilteredOnce = false
 transferUnitFilterApplied = false
@@ -4499,40 +4797,51 @@ PathMode.mGroup = 1
 PathMode.skipCount = 0
 PathMode.armed = {}
 PathMode.keepGrades = nil
+PathMode.keepFromList = false
 PathMode.tokMis = 0
+PathMode.clearTry = 0
+PathMode.tabDone = false
 PathMode.keepKey = nil
 PathMode.tokKey = nil
+PathMode.routeReset()
 didClearRetry = { KEEP = false, SACRIFICE = false }
 pickingSide = "KEEP"
-ui.btnToggleTransfer.Text = "DỪNG CHUYỂN STAT"
-ui.btnToggleTransfer.BackgroundColor3 = Color3.fromRGB(185, 28, 28)
-addLog("Bắt đầu Auto Stat Transfer | KEEP lọc unit 1 lần, SACRIFICE lọc token 1 lần | Mục tiêu: " .. getActiveTransferKey() .. " SSS")
-task.spawn(function()
-local stalls = 0
-local maxStalls = 5
-for cycle = 1, cfg.transferMaxCycles do
-if not isTransferRunning then break end
+local modeTxt = cfg.route > 0 and "ROUTE" or cfg.multiMode and "token nhiều SSS" or (getActiveTransferKey() .. " SSS")
+addLog("Bắt đầu Auto Stat Transfer | " .. modeTxt .. " | tối đa " .. cfg.transferMaxCycles .. " lần chuyển")
+local stalls, idle = 0, 0
+local maxStalls, maxIdle = 5, 150
+while alive() do
 local ok, info = stepTransferOnce()
+if ok and info == "fused" then transferCount = transferCount + 1 end
+if not alive() then return end
 if not ok then
 stalls = stalls + 1
 setStatus("Chuyển: " .. transferCount .. " | " .. tostring(info))
 addLog("Chuyển dừng/lỗi (" .. stalls .. "/" .. maxStalls .. "): " .. tostring(info))
-if stalls >= maxStalls then
-stopTransfer("Dừng chuyển stat: " .. tostring(info))
+local out = string.find(tostring(info), "Hết", 1, true) == 1
+if out or stalls >= maxStalls then
+stopTransfer("Dừng chuyển stat: " .. tostring(info) .. " | Đã chuyển: " .. transferCount)
 return
 end
 task.wait(0.75)
 else
 stalls = 0
 if info == "fused" then
-transferCount = transferCount + 1
+idle = 0
+if transferCount >= cfg.transferMaxCycles then
+stopTransfer("Đủ số lần chuyển tối đa | Đã chuyển: " .. transferCount)
+return
 end
-setStatus("Chuyển (" .. cycle .. "/" .. cfg.transferMaxCycles .. ") | Xong: " .. transferCount .. " | " .. getActiveTransferKey())
+else
+idle = idle + 1
+if idle >= maxIdle then
+stopTransfer("Dừng: " .. maxIdle .. " bước liền không chuyển được lần nào | Đã chuyển: " .. transferCount)
+return
+end
+end
+setStatus("Đã chuyển: " .. transferCount .. "/" .. cfg.transferMaxCycles .. " | " .. tostring(info))
 task.wait(cfg.transferStepDelay)
 end
-end
-if isTransferRunning then
-stopTransfer("Hoàn tất lượt chuyển stat | Chuyển: " .. transferCount)
 end
 end)
 end)
@@ -4599,6 +4908,24 @@ addLog("Tự chọn stat: BẬT. Nếu stat đã chọn không hợp, chuyển s
 else
 addLog("Tự chọn stat: TẮT (chỉ chuyển đúng stat đã chọn)")
 end
+end)
+local function refreshRouteBtn()
+local r = cfg.route
+ui.btnRoute.Text = "ROUTE đủ 3 SSS cho mọi unit: " .. (r == 0 and "TẮT" or "BẬT")
+ui.btnRoute.BackgroundColor3 = r == 0 and Color3.fromRGB(71, 85, 105) or Color3.fromRGB(4, 120, 87)
+end
+ui.btnRoute.MouseButton1Click:Connect(function()
+if isTransferRunning then
+setStatus("Bấm DỪNG trước khi đổi ROUTE")
+return
+end
+cfg.route = 1 - cfg.route
+PathMode.skipCount = 0
+PathMode.keepKey = nil
+PathMode.tokKey = nil
+PathMode.routeReset()
+refreshRouteBtn()
+addLog(cfg.route == 0 and "ROUTE: TẮT" or "ROUTE: BẬT - bỏ qua các nút chọn stat/KEEP/nhiều SSS ở trên")
 end)
 local function refreshMultiBtn()
 ui.btnMulti.Text = "Token nhiều SSS: " .. (cfg.multiMode and "BẬT (chuyển hết SSS)" or "TẮT (chuyển 1 stat)")
@@ -4989,11 +5316,13 @@ return
 end
 if isTransferRunning then stopTransfer() end
 isRunning = true
+PathMode.rollId = PathMode.rollId + 1
+local myRoll = PathMode.rollId
 rollCount = 0
 switchCount = 0
 ui.btnToggleRun.Text = "DỪNG QUAY"
 ui.btnToggleRun.BackgroundColor3 = Color3.fromRGB(185, 28, 28)
-addLog("Bắt đầu chạy v6.2 (Fix Worthiness đa clone + Touch Convert) | Min %: " .. cfg.minPercent .. "%")
+addLog("Bắt đầu chạy v6.16 | Min %: " .. cfg.minPercent .. "%")
 task.spawn(function()
 local rollStall = 0
 local convertStall = 0
@@ -5005,7 +5334,7 @@ local lastSig = nil
 local lastAct = nil
 if cfg.autoFilter or cfg.autoTeleport then
 local okInit, errInit = runInitialFilterAndPickFirst()
-if not isRunning then return end
+if not isRunning or PathMode.rollId ~= myRoll then return end
 if okInit then
 if cfg.autoFilter then
 filterApplied = true
@@ -5119,9 +5448,9 @@ clickNoTouch(btnRoll)
 task.wait(cfg.rollDelay)
 return true
 end
-while isRunning do
+while isRunning and PathMode.rollId == myRoll do
 local items = scanVisibleLabels()
-if not isRunning then break end
+if not isRunning or PathMode.rollId ~= myRoll then break end
 if isStatTokenConvertPopup(items) then
 local btnConfirmToken = findConfirmButton(items)
 if btnConfirmToken then
@@ -5187,11 +5516,11 @@ end
 end
 end)
 end)
-addLog("Đã tải bản chính v6.2 (Fix Worthiness đa clone + Touch Convert + Fix thẻ Sacrifice + lọc SACRIFICE chỉ bật 1 stat SSS).")
+addLog("Đã tải v6.16")
 end, function(e) return tostring(e) .. "\n" .. tostring(debug.traceback()) end)
 if not __ok then
 pcall(function()
-local msg = "LOI v6.13:\n" .. tostring(__err)
+local msg = "LOI v6.16:\n" .. tostring(__err)
 warn(msg)
 print(msg)
 if type(setclipboard) == "function" then pcall(setclipboard, msg) end
