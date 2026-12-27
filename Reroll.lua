@@ -14,7 +14,7 @@ l.Position = UDim2.new(0, 60, 0, 40)
 l.BackgroundColor3 = Color3.fromRGB(21, 128, 61)
 l.TextColor3 = Color3.new(1, 1, 1)
 l.TextSize = 13
-l.Text = "v6.40 dang nap..."
+l.Text = "v6.41 dang nap..."
 l.Parent = g
 task.delay(5, function() pcall(function() g:Destroy() end) end)
 end)
@@ -4646,7 +4646,7 @@ addLog("Đã tải bản chính v6.2 (Fix Worthiness đa clone + Touch Convert +
 end, function(e) return tostring(e) .. "\n" .. tostring(debug.traceback()) end)
 if not __ok then
 pcall(function()
-local msg = "LOI v6.40:\n" .. tostring(__err)
+local msg = "LOI v6.41:\n" .. tostring(__err)
 warn(msg)
 print(msg)
 if type(setclipboard) == "function" then pcall(setclipboard, msg) end
@@ -9313,7 +9313,7 @@ ui.btnMin = makeBtn(ui.topBar, "_", Color3.fromRGB(51, 65, 85), UDim2.new(0, 30,
 ui.btnClose = makeBtn(ui.topBar, "X", Color3.fromRGB(185, 28, 28), UDim2.new(0, 30, 0, 26), UDim2.new(1, -30, 0, 2))
 end
 statusLbl = Instance.new("TextLabel")
-statusLbl.Text = "v6.40 sẵn sàng"
+statusLbl.Text = "v6.41 sẵn sàng"
 statusLbl.Size = UDim2.new(1, -14, 0, 32)
 statusLbl.Position = UDim2.new(0, 7, 0, 38)
 statusLbl.BackgroundColor3 = Color3.fromRGB(30, 41, 59)
@@ -10711,7 +10711,7 @@ switchCount = 0
 PathMode.sssNow = nil
 ui.btnToggleRun.Text = "DỪNG QUAY"
 ui.btnToggleRun.BackgroundColor3 = Color3.fromRGB(185, 28, 28)
-addLog("Bắt đầu chạy v6.40 | Min %: " .. cfg.minPercent .. "%")
+addLog("Bắt đầu chạy v6.41 | Min %: " .. cfg.minPercent .. "%")
 task.spawn(function()
 local rollStall = 0
 local convertStall = 0
@@ -10982,7 +10982,7 @@ ui.btnToggleRun.MouseButton1Click:Connect(function() ui.toggleRun() end)
 refreshTargetBtns()
 refreshAutoFilterBtn()
 refreshSavedBtns()
-addLog("Đã tải v6.40")
+addLog("Đã tải v6.41")
 local function setupAuto()
 local st = ui.autoSt
 st.hours = st.hours or 4
@@ -11322,7 +11322,13 @@ local function macroIs(word) return string.find(txt(MACRO .. "/TextLabel"), "mac
 local function setMacro(word)
 local b = vis(MACRO)
 if not b then return false end
-return hit(b, "Macro", function() return macroIs(word) end)
+local function done() return macroIs(word) end
+if done() then return true end
+Touch.tapButton(b, "Macro", function() return true end, true)
+if waitUntil(done, 4, 0.2) then return true end
+if not vis(MACRO) then return false end
+fireButtonNoTouch(b)
+return waitUntil(done, 4, 0.2) and true or false
 end
 local function cycleMacro()
 macroBusy = true
@@ -11347,7 +11353,7 @@ if not ok then addLog("Macro lỗi: " .. tostring(err)) end
 macroBusy = false
 end
 local macroOwe = false -- đã tắt mà chưa bật lại được
-local enterAt, seenOn, warned, macroRetry = nil, false, false, 0
+local enterAt, seenOn, warned, macroRetry, offSince = nil, false, false, 0, nil
 task.spawn(function()
 while screenGui.Parent do
 task.wait(2)
@@ -11355,24 +11361,30 @@ local now = os.clock()
 if inLobby() then
 enterAt = nil
 elseif not testing and not isRunning and not isTransferRunning then
-if not enterAt then enterAt, seenOn, warned = now, false, false end
+if not enterAt then
+enterAt, seenOn, warned, offSince = now, false, false, nil
+macroNext = now + 600 -- vừa vào trận thì chưa đụng tới Macro đang bật
+end
 local early = now - enterAt < 300
 local leaving = st.on and os.time() >= (st.nextAt or 0)
 local see = vis(MACRO)
 if see and macroIs("on") then seenOn = true macroOwe = false end
-if see and macroIs("off") and not leaving then
+if see and macroIs("off") then offSince = offSince or now else offSince = nil end
+local sureOff = offSince and (macroOwe or (now - offSince >= 10 and now - enterAt >= 15))
+if sureOff and not leaving then
 if now >= macroRetry and (macroOwe or st.on or (early and not st.macroOff10)) then
 macroBusy = true
 addLog("Macro đang tắt -> bật lên")
 pcall(setMacro, "on")
 macroBusy = false
 macroRetry = os.clock() + (macroOwe and 2 or 10)
+offSince = nil
 if macroIs("on") then
 macroOwe, seenOn = false, true
 addLog("Macro: đã bật")
 end
 end
-elseif see and not st.macroOff10 and now >= macroNext and macroIs("on") and not leaving then
+elseif see and not offSince and not st.macroOff10 and now >= macroNext and macroIs("on") and not leaving then
 macroNext = now + 600
 cycleMacro()
 macroOwe = macroIs("off")
