@@ -1,3 +1,4 @@
+local ACX_SRC = [===[
 local __function_ok = pcall(function()
 local pgx = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
 local g = Instance.new("ScreenGui")
@@ -13,7 +14,7 @@ l.Position = UDim2.new(0, 60, 0, 40)
 l.BackgroundColor3 = Color3.fromRGB(21, 128, 61)
 l.TextColor3 = Color3.new(1, 1, 1)
 l.TextSize = 13
-l.Text = "v6.16 dang nap..."
+l.Text = "v6.23 dang nap..."
 l.Parent = g
 task.delay(5, function() pcall(function() g:Destroy() end) end)
 end)
@@ -64,7 +65,7 @@ filterDelay = 0.65,
 maxStall = 3,
 autoSwitch = true,
 autoFilter = true,
-autoTeleport = false,
+autoTeleport = true,
 touchForSelect = true,
 touchForConvert = true, -- Dùng Touch riêng cho nút Convert (tab CHẠY)
 targetDmg = true,
@@ -143,6 +144,28 @@ local logLbl = nil
 local mainFrame = nil
 local fabBtn = nil
 local ui = {}
+do
+local http = game:GetService("HttpService")
+local file = "ACX_auto_" .. tostring(player.UserId) .. ".json"
+local KEEP = { "minPercent", "rollDelay", "confirmDelay", "switchDelay", "filterDelay", "targetDmg", "targetSpa", "targetRng", "autoTeleport", "requireTradeable", "transferMaxCycles" }
+ui.autoSt = {}
+if type(readfile) == "function" then
+local ok, data = pcall(function() return http:JSONDecode(readfile(file)) end)
+if ok and type(data) == "table" then
+ui.autoSt = data
+for _, k in ipairs(KEEP) do
+if data.cfg and data.cfg[k] ~= nil then cfg[k] = data.cfg[k] end
+end
+end
+end
+function ui.autoJson(t) return http:JSONEncode(t) end
+function ui.autoSave()
+local c = {}
+for _, k in ipairs(KEEP) do c[k] = cfg[k] end
+ui.autoSt.cfg = c
+return (pcall(function() writefile(file, http:JSONEncode(ui.autoSt)) end))
+end
+end
 local function addLog(msg)
 local t = os.date("%H:%M:%S")
 table.insert(logEntries, 1, "[" .. t .. "] " .. tostring(msg))
@@ -1030,13 +1053,13 @@ minDy = dy
 bestVal = c.val
 end
 end
-if bestVal then return bestVal end
+if bestVal then return bestVal, true end
 end
 local maxVal = candidates[1].val
 for _, c in ipairs(candidates) do
 if c.val > maxVal then maxVal = c.val end
 end
-return maxVal
+return maxVal, false
 end
 local function hasStatBonusText(items)
 for _, it in ipairs(items) do
@@ -3347,6 +3370,7 @@ task.wait(0.45)
 collectionFilteredOnce = true
 if side == "KEEP" then
 transferUnitFilterApplied = true
+PM.leftFilter = true
 PM.skipCount = 0
 PM.keepKey = PM.wantKeepKey(key)
 else
@@ -3356,6 +3380,19 @@ end
 addLog("Đã Apply & đóng Filters (" .. label .. ")")
 return true, "filtered"
 end
+function PM.clearLeftFilter()
+if not PM.leftFilter then return end
+local win = G("collection/FilterWindow/Window")
+local btn = shown(win) and sub(win, "Footer/Buttons/Clear")
+if not btn then return end
+addLog("Xóa bộ lọc còn sót từ tab CHUYỂN")
+fireButtonNoTouch(btn)
+PM.leftFilter = false
+transferUnitFilterApplied = false
+PM.keepKey = nil
+task.wait(0.5)
+end
+function PM.fuseShown() return fuseOpen() end
 local function firstCard(root, pred)
 local cards = {}
 for _, d in ipairs(root:GetDescendants()) do
@@ -4352,7 +4389,7 @@ ui.btnMin = makeBtn(ui.topBar, "_", Color3.fromRGB(51, 65, 85), UDim2.new(0, 30,
 ui.btnClose = makeBtn(ui.topBar, "X", Color3.fromRGB(185, 28, 28), UDim2.new(0, 30, 0, 26), UDim2.new(1, -30, 0, 2))
 end
 statusLbl = Instance.new("TextLabel")
-statusLbl.Text = "v6.2 sẵn sàng (Fix Worthiness đa clone | Touch Convert) | Roll: 0"
+statusLbl.Text = "v6.23 sẵn sàng"
 statusLbl.Size = UDim2.new(1, -14, 0, 32)
 statusLbl.Position = UDim2.new(0, 7, 0, 38)
 statusLbl.BackgroundColor3 = Color3.fromRGB(30, 41, 59)
@@ -4368,10 +4405,16 @@ tabBar.Size = UDim2.new(1, -14, 0, 28)
 tabBar.Position = UDim2.new(0, 7, 0, 75)
 tabBar.BackgroundTransparency = 1
 tabBar.Parent = mainFrame
-ui.tabRun = makeBtn(tabBar, "CHẠY", Color3.fromRGB(2, 132, 199), UDim2.new(0.24, 0, 1, 0), UDim2.new(0, 0, 0, 0))
-ui.tabTrf = makeBtn(tabBar, "CHUYỂN", Color3.fromRGB(51, 65, 85), UDim2.new(0.24, 0, 1, 0), UDim2.new(0.253, 0, 0, 0))
-ui.tabCfg = makeBtn(tabBar, "CÀI ĐẶT", Color3.fromRGB(51, 65, 85), UDim2.new(0.24, 0, 1, 0), UDim2.new(0.506, 0, 0, 0))
-ui.tabLog = makeBtn(tabBar, "LOG", Color3.fromRGB(51, 65, 85), UDim2.new(0.24, 0, 1, 0), UDim2.new(0.76, 0, 0, 0))
+ui.tabRun = makeBtn(tabBar, "CHẠY", Color3.fromRGB(2, 132, 199), UDim2.new(0.19, 0, 1, 0), UDim2.new(0, 0, 0, 0))
+ui.tabRun.TextSize = 10
+ui.tabTrf = makeBtn(tabBar, "CHUYỂN", Color3.fromRGB(51, 65, 85), UDim2.new(0.19, 0, 1, 0), UDim2.new(0.203, 0, 0, 0))
+ui.tabTrf.TextSize = 10
+ui.tabCfg = makeBtn(tabBar, "CÀI ĐẶT", Color3.fromRGB(51, 65, 85), UDim2.new(0.19, 0, 1, 0), UDim2.new(0.406, 0, 0, 0))
+ui.tabCfg.TextSize = 10
+ui.tabLog = makeBtn(tabBar, "LOG", Color3.fromRGB(51, 65, 85), UDim2.new(0.19, 0, 1, 0), UDim2.new(0.609, 0, 0, 0))
+ui.tabLog.TextSize = 10
+ui.tabAuto = makeBtn(tabBar, "AUTO", Color3.fromRGB(51, 65, 85), UDim2.new(0.19, 0, 1, 0), UDim2.new(0.812, 0, 0, 0))
+ui.tabAuto.TextSize = 10
 local contentFrame = Instance.new("Frame")
 contentFrame.Size = UDim2.new(1, -14, 1, -114)
 contentFrame.Position = UDim2.new(0, 7, 0, 108)
@@ -4388,7 +4431,7 @@ ui.btnTestSwitch = makeBtn(ui.pageRun, "THỬ SLOT #1", Color3.fromRGB(67, 56, 2
 ui.btnTestFilter = makeBtn(ui.pageRun, "THỬ LỌC", Color3.fromRGB(180, 83, 9), UDim2.new(0.32, 0, 0, 26), UDim2.new(0.68, 0, 0, 38))
 ui.btnCheckApi = makeBtn(ui.pageRun, "Check API", Color3.fromRGB(14, 116, 144), UDim2.new(0.48, 0, 0, 26), UDim2.new(0, 0, 0, 68))
 ui.btnAutoSwitch = makeBtn(ui.pageRun, "Đổi Slot #1: BẬT", Color3.fromRGB(124, 58, 237), UDim2.new(0.48, 0, 0, 26), UDim2.new(0.52, 0, 0, 68))
-ui.btnAutoTele = makeBtn(ui.pageRun, "Tự tele bệ Stat: TẮT", Color3.fromRGB(71, 85, 105), UDim2.new(1, 0, 0, 25), UDim2.new(0, 0, 0, 98))
+ui.btnAutoTele = makeBtn(ui.pageRun, "Tự tele bệ Stat: BẬT", Color3.fromRGB(3, 105, 161), UDim2.new(1, 0, 0, 25), UDim2.new(0, 0, 0, 98))
 ui.btnAutoFilter = makeBtn(ui.pageRun, "Lọc đầu tiên (>=100%): BẬT", Color3.fromRGB(15, 118, 110), UDim2.new(1, 0, 0, 25), UDim2.new(0, 0, 0, 126))
 local lblLines = Instance.new("TextLabel")
 lblLines.Text = "Phân biệt dòng săn SSS:"
@@ -4455,9 +4498,35 @@ ui.btnRoute.TextSize = 10
 ui.btnTestSelect.TextSize = 10
 ui.btnTouchToggle.TextSize = 10
 ui.btnTelePadManual.TextSize = 10
+ui.pageAuto = Instance.new("Frame")
+ui.pageAuto.Size = UDim2.new(1, 0, 1, 0)
+ui.pageAuto.BackgroundTransparency = 1
+ui.pageAuto.Visible = false
+ui.pageAuto.Parent = contentFrame
+ui.btnAuto = makeBtn(ui.pageAuto, "BẬT AUTO FARM + QUAY STAT", Color3.fromRGB(21, 128, 61), UDim2.new(1, 0, 0, 34), UDim2.new(0, 0, 0, 0))
+ui.lblAuto = Instance.new("TextLabel")
+ui.lblAuto.Text = "Ghi các đường đi bên dưới 1 lần, rồi bật AUTO."
+ui.lblAuto.Size = UDim2.new(1, 0, 0, 34)
+ui.lblAuto.Position = UDim2.new(0, 0, 0, 38)
+ui.lblAuto.BackgroundTransparency = 1
+ui.lblAuto.TextColor3 = Color3.fromRGB(253, 224, 71)
+ui.lblAuto.Font = Enum.Font.Gotham
+ui.lblAuto.TextSize = 11
+ui.lblAuto.TextWrapped = true
+ui.lblAuto.Parent = ui.pageAuto
+ui.recBtns, ui.testBtns = {}, {}
+for i, k in ipairs({ "inf", "exit", "again" }) do
+local y = 76 + (i - 1) * 34
+ui.recBtns[k] = makeBtn(ui.pageAuto, "", Color3.fromRGB(71, 85, 105), UDim2.new(0.76, 0, 0, 30), UDim2.new(0, 0, 0, y))
+ui.recBtns[k].TextSize = 10
+ui.testBtns[k] = makeBtn(ui.pageAuto, "THỬ", Color3.fromRGB(37, 99, 235), UDim2.new(0.22, 0, 0, 30), UDim2.new(0.78, 0, 0, y))
+end
+ui.btnRollNow = makeBtn(ui.pageAuto, "QUAY NGAY", Color3.fromRGB(217, 119, 6), UDim2.new(0.49, 0, 0, 30), UDim2.new(0, 0, 0, 180))
+ui.btnCopyRec = makeBtn(ui.pageAuto, "COPY ĐƯỜNG ĐI", Color3.fromRGB(29, 78, 216), UDim2.new(0.49, 0, 0, 30), UDim2.new(0.51, 0, 0, 180))
+ui.btnCopyRec.TextSize = 10
 ui.pageCfg = Instance.new("ScrollingFrame")
 ui.pageCfg.Size = UDim2.new(1, 0, 1, 0)
-ui.pageCfg.CanvasSize = UDim2.new(0, 0, 0, 225)
+ui.pageCfg.CanvasSize = UDim2.new(0, 0, 0, 262)
 ui.pageCfg.ScrollBarThickness = 3
 ui.pageCfg.BackgroundTransparency = 1
 ui.pageCfg.Visible = false
@@ -4481,7 +4550,7 @@ logScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
 logScroll.Parent = ui.pageLog
 addCorner(logScroll, 6)
 logLbl = Instance.new("TextLabel")
-logLbl.Text = "Sẵn sàng (v6.2: Fix Worthiness đa clone + Touch Convert + Fix thẻ Sacrifice)."
+logLbl.Text = "Sẵn sàng."
 logLbl.Size = UDim2.new(1, -10, 0, 0)
 logLbl.Position = UDim2.new(0, 5, 0, 5)
 logLbl.AutomaticSize = Enum.AutomaticSize.Y
@@ -4528,10 +4597,12 @@ addCorner(valLbl, 6)
 local plus = makeBtn(row, "+", Color3.fromRGB(51, 65, 85), UDim2.new(0, 28, 0, 26), UDim2.new(0.46, 86, 0, 3))
 minus.MouseButton1Click:Connect(function()
 onDelta(-1)
+ui.autoSave()
 valLbl.Text = tostring(getVal())
 end)
 plus.MouseButton1Click:Connect(function()
 onDelta(1)
+ui.autoSave()
 valLbl.Text = tostring(getVal())
 end)
 end
@@ -4553,6 +4624,12 @@ cfg.filterDelay = math.max(0.25, math.floor((cfg.filterDelay + d * 0.1) * 100 + 
 end)
 addStepperRow(180, "Số lần chuyển max:", function() return cfg.transferMaxCycles end, function(d)
 cfg.transferMaxCycles = math.max(5, cfg.transferMaxCycles + d * 5)
+end)
+addStepperRow(216, "AUTO quay mỗi (giờ):", function() return ui.autoSt.hours or 4 end, function(d)
+local old = ui.autoSt.hours or 4
+ui.autoSt.hours = math.max(0.5, old + d * 0.5)
+if ui.autoSt.nextAt then ui.autoSt.nextAt = ui.autoSt.nextAt + (ui.autoSt.hours - old) * 3600 end
+ui.autoSave()
 end)
 local function clampPosition(target, xOff, yOff)
 local cam = workspace.CurrentCamera
@@ -4601,6 +4678,8 @@ ui.pageRun.Visible = (name == "RUN")
 ui.pageTrf.Visible = (name == "TRF")
 ui.pageCfg.Visible = (name == "CFG")
 ui.pageLog.Visible = (name == "LOG")
+ui.pageAuto.Visible = (name == "AUTO")
+ui.tabAuto.BackgroundColor3 = (name == "AUTO") and Color3.fromRGB(2, 132, 199) or Color3.fromRGB(51, 65, 85)
 ui.tabRun.BackgroundColor3 = (name == "RUN") and Color3.fromRGB(2, 132, 199) or Color3.fromRGB(51, 65, 85)
 ui.tabTrf.BackgroundColor3 = (name == "TRF") and Color3.fromRGB(2, 132, 199) or Color3.fromRGB(51, 65, 85)
 ui.tabCfg.BackgroundColor3 = (name == "CFG") and Color3.fromRGB(2, 132, 199) or Color3.fromRGB(51, 65, 85)
@@ -4626,6 +4705,7 @@ ui.tabRun.MouseButton1Click:Connect(function() switchTab("RUN") end)
 ui.tabTrf.MouseButton1Click:Connect(function() switchTab("TRF") end)
 ui.tabCfg.MouseButton1Click:Connect(function() switchTab("CFG") end)
 ui.tabLog.MouseButton1Click:Connect(function() switchTab("LOG") end)
+ui.tabAuto.MouseButton1Click:Connect(function() switchTab("AUTO") end)
 ui.btnMin.MouseButton1Click:Connect(function()
 isCollapsed = true
 mainFrame.Visible = false
@@ -4661,6 +4741,7 @@ ui.btnAutoTele.MouseButton1Click:Connect(function()
 cfg.autoTeleport = not cfg.autoTeleport
 ui.btnAutoTele.Text = "Tự tele bệ Stat: " .. (cfg.autoTeleport and "BẬT" or "TẮT")
 ui.btnAutoTele.BackgroundColor3 = cfg.autoTeleport and Color3.fromRGB(3, 105, 161) or Color3.fromRGB(71, 85, 105)
+ui.autoSave()
 addLog("Tự tele bệ Stat: " .. (cfg.autoTeleport and "BẬT" or "TẮT"))
 end)
 ui.btnAutoFilter.MouseButton1Click:Connect(function()
@@ -4672,8 +4753,15 @@ ui.btnTradeToggle.MouseButton1Click:Connect(function()
 cfg.requireTradeable = not cfg.requireTradeable
 ui.btnTradeToggle.Text = "Tradeable: " .. (cfg.requireTradeable and "BẬT" or "TẮT")
 ui.btnTradeToggle.BackgroundColor3 = cfg.requireTradeable and Color3.fromRGB(15, 118, 110) or Color3.fromRGB(71, 85, 105)
+ui.autoSave()
 addLog("Lọc Tradeable: " .. (cfg.requireTradeable and "BẬT" or "TẮT"))
 end)
+local function refreshSavedBtns()
+ui.btnAutoTele.Text = "Tự tele bệ Stat: " .. (cfg.autoTeleport and "BẬT" or "TẮT")
+ui.btnAutoTele.BackgroundColor3 = cfg.autoTeleport and Color3.fromRGB(3, 105, 161) or Color3.fromRGB(71, 85, 105)
+ui.btnTradeToggle.Text = "Tradeable: " .. (cfg.requireTradeable and "BẬT" or "TẮT")
+ui.btnTradeToggle.BackgroundColor3 = cfg.requireTradeable and Color3.fromRGB(15, 118, 110) or Color3.fromRGB(71, 85, 105)
+end
 ui.btnTouchToggle.MouseButton1Click:Connect(function()
 cfg.touchForSelect = not cfg.touchForSelect
 ui.btnTouchToggle.Text = "Touch: " .. (cfg.touchForSelect and "BẬT" or "TẮT")
@@ -4689,9 +4777,9 @@ ui.btnRng.Text = "RNG: " .. (cfg.targetRng and "BẬT" or "TẮT")
 ui.btnRng.BackgroundColor3 = cfg.targetRng and Color3.fromRGB(4, 120, 87) or Color3.fromRGB(71, 85, 105)
 syncTransferBtnsUI()
 end
-ui.btnDmg.MouseButton1Click:Connect(function() cfg.targetDmg = not cfg.targetDmg; refreshTargetBtns() end)
-ui.btnSpa.MouseButton1Click:Connect(function() cfg.targetSpa = not cfg.targetSpa; refreshTargetBtns() end)
-ui.btnRng.MouseButton1Click:Connect(function() cfg.targetRng = not cfg.targetRng; refreshTargetBtns() end)
+ui.btnDmg.MouseButton1Click:Connect(function() cfg.targetDmg = not cfg.targetDmg; refreshTargetBtns(); ui.autoSave() end)
+ui.btnSpa.MouseButton1Click:Connect(function() cfg.targetSpa = not cfg.targetSpa; refreshTargetBtns(); ui.autoSave() end)
+ui.btnRng.MouseButton1Click:Connect(function() cfg.targetRng = not cfg.targetRng; refreshTargetBtns(); ui.autoSave() end)
 ui.btnTrfDmg.MouseButton1Click:Connect(function() setSingleTransferTarget("DMG") end)
 ui.btnTrfSpa.MouseButton1Click:Connect(function() setSingleTransferTarget("SPA") end)
 ui.btnTrfRng.MouseButton1Click:Connect(function() setSingleTransferTarget("RNG") end)
@@ -4737,6 +4825,7 @@ end)
 end)
 local function stopLoop(reason)
 isRunning = false
+PathMode.rollReason = reason or "Đã dừng thủ công"
 ui.btnToggleRun.Text = "BẮT ĐẦU QUAY"
 ui.btnToggleRun.BackgroundColor3 = Color3.fromRGB(21, 128, 61)
 if reason then
@@ -4745,6 +4834,7 @@ addLog(reason)
 end
 end
 local function stopTransfer(reason)
+PathMode.trfReason = reason or ""
 isTransferRunning = false
 PathMode.stop = true
 PathMode.runId = PathMode.runId + 1
@@ -4772,7 +4862,7 @@ addLog("Lỗi chuyển: " .. tostring(info))
 end
 end)
 end)
-ui.btnToggleTransfer.MouseButton1Click:Connect(function()
+ui.toggleTransfer = function()
 if isTransferRunning then
 stopTransfer("Đã dừng chuyển stat | Chuyển: " .. transferCount)
 return
@@ -4844,7 +4934,8 @@ task.wait(cfg.transferStepDelay)
 end
 end
 end)
-end)
+end
+ui.btnToggleTransfer.MouseButton1Click:Connect(function() ui.toggleTransfer() end)
 local function refreshKeepSSSBtn()
 if not ui.btnKeepSSS then return end
 local key = getActiveTransferKey()
@@ -5011,6 +5102,7 @@ return false, "Bấm Filters nhưng bảng lọc không mở"
 end
 end
 task.wait(0.28)
+PathMode.clearLeftFilter()
 local modalRoot = getFiltersModalRoot()
 local sf = findFiltersScrollFrame(modalRoot)
 local sweepRatios = { 1.0, 0.80, 0.60, 0.40, 0.20, 0.0 }
@@ -5158,10 +5250,49 @@ end
 logSlotStructure(slots[1])
 return false, "Đã kích hoạt Slot #1 nhưng chưa vào được bảng chỉ số"
 end
+local function statUiReady()
+local items = scanVisibleLabels()
+return isStatPotentialScreen(items) or isCollectionOpen(items) or isFiltersModalOpen(items)
+end
+local function goToStatAndWaitUI(alive)
+if statUiReady() then return true end
+for try = 1, 4 do
+if try > 1 then
+addLog("Màn Stat chưa hiện -> rời bệ rồi vào lại (lần " .. try .. "/4)")
+local char = player.Character
+local root = char and char:FindFirstChild("HumanoidRootPart")
+if root then
+pcall(function() root.CFrame = getStatPadCFrame() + Vector3.new(45, 12, 0) end)
+task.wait(1.2)
+end
+end
+teleportToStatPad()
+local t0 = os.clock()
+while os.clock() - t0 < 15 do
+if not alive() then return false, "Đã dừng" end
+setStatus("Đã tới bệ Stat, chờ màn Stat hiện ra... " .. math.floor(os.clock() - t0) .. "s")
+if statUiReady() then
+task.wait(0.5)
+if statUiReady() then
+addLog(string.format("Màn Stat đã hiện (chờ %.1fs)", os.clock() - t0))
+return true
+end
+end
+local char = player.Character
+local root = char and char:FindFirstChild("HumanoidRootPart")
+if root and (root.Position - getStatPadCFrame().Position).Magnitude > 12 then
+teleportToStatPad()
+end
+task.wait(0.4)
+end
+end
+return false, "Đã tele tới bệ nhưng màn Stat không hiện sau 1 phút"
+end
 local function runInitialFilterAndPickFirst()
 if cfg.autoTeleport then
-teleportToStatPad()
-if not isRunning then return false, "Đã dừng" end
+local testing = not isRunning -- nút THỬ LỌC gọi khi chưa bấm quay
+local okUi, errUi = goToStatAndWaitUI(function() return testing or isRunning end)
+if not okUi then return false, errUi end
 end
 if not cfg.autoFilter then
 return true, nil
@@ -5309,7 +5440,61 @@ setStatus("Lỗi đổi unit: " .. tostring(err))
 end
 end)
 end)
-ui.btnToggleRun.MouseButton1Click:Connect(function()
+local function closeGameWindows(strayOnly)
+local STRAY = { collection = 5, items = 5, StatFuse = 3, NotificationCenter = 8 }
+local SKIP = { TouchGui = true, TopbarStandard = true, TopbarStandardClipped = true }
+local total = 0
+for _ = 1, 4 do
+local found = {}
+local function walk(o, left)
+for _, c in ipairs(o:GetChildren()) do
+if c:IsA("GuiObject") and c.Visible then
+if c:IsA("GuiButton") and c.Name == "Close" and isGuiVisible(c) then
+table.insert(found, c)
+elseif left > 1 then
+walk(c, left - 1)
+end
+elseif c:IsA("Folder") and left > 1 then
+walk(c, left - 1)
+end
+end
+end
+for _, sg in ipairs(playerGui:GetChildren()) do
+if sg:IsA("ScreenGui") and sg.Enabled and not SKIP[sg.Name] and not isOwnBotGui(sg) then
+local depth = STRAY[sg.Name] or (not strayOnly and 4)
+if depth then walk(sg, depth) end
+end
+end
+if #found == 0 then break end
+for _, b in ipairs(found) do
+if isGuiVisible(b) then
+local function gone() return (not b.Parent) or (not isGuiVisible(b)) end
+fireButtonNoTouch(b)
+if not waitUntil(gone, 0.8, 0.1) and Touch.getVim() then
+Touch.tapButton(b, "Đóng bảng", gone, true)
+end
+if gone() then
+total = total + 1
+local top = b:FindFirstAncestorOfClass("ScreenGui")
+addLog("Đóng bảng thừa: " .. (top and top.Name or "?"))
+end
+end
+end
+task.wait(0.3)
+end
+return total
+end
+local function refreshStatScreen()
+closeGameWindows(false)
+local char = player.Character
+local root = char and char:FindFirstChild("HumanoidRootPart")
+if root then
+pcall(function() root.CFrame = getStatPadCFrame() + Vector3.new(45, 12, 0) end)
+task.wait(1.2)
+end
+goToStatAndWaitUI(function() return isRunning end)
+end
+ui.toggleRun = function()
 if isRunning then
 stopLoop("Đã dừng thủ công | Roll: " .. rollCount)
 return
@@ -5322,16 +5507,24 @@ rollCount = 0
 switchCount = 0
 ui.btnToggleRun.Text = "DỪNG QUAY"
 ui.btnToggleRun.BackgroundColor3 = Color3.fromRGB(185, 28, 28)
-addLog("Bắt đầu chạy v6.16 | Min %: " .. cfg.minPercent .. "%")
+addLog("Bắt đầu chạy v6.23 | Min %: " .. cfg.minPercent .. "%")
 task.spawn(function()
 local rollStall = 0
 local convertStall = 0
 local worthMissCount = 0
+local worthStage = 0 -- số lần đã thử sửa màn Stat lỗi
+local anchoredCount = 0
 local emptySwitchStreak = 0
 local unitActionCount = 0
+local unitReal, deadStreak = 0, 0 -- số lần quay/chuyển THẬT SỰ đổi chỉ số ở unit này
+local function real()
+unitReal = unitReal + 1
+PathMode.rollReal = (PathMode.rollReal or 0) + 1
+end
 local filterApplied = false
 local lastSig = nil
 local lastAct = nil
+closeGameWindows(true)
 if cfg.autoFilter or cfg.autoTeleport then
 local okInit, errInit = runInitialFilterAndPickFirst()
 if not isRunning or PathMode.rollId ~= myRoll then return end
@@ -5354,6 +5547,16 @@ if unitActionCount > 0 then
 emptySwitchStreak = 0
 else
 emptySwitchStreak = emptySwitchStreak + 1
+end
+if unitActionCount > 0 and unitReal == 0 then
+deadStreak = deadStreak + 1
+else
+deadStreak = 0
+end
+unitReal = 0
+if deadStreak >= 2 then
+stopLoop("Dừng: hết lượt quay (2 unit liền bấm mà chỉ số không đổi) | Roll: " .. rollCount)
+return false
 end
 if emptySwitchStreak >= 2 then
 stopLoop("Dừng: Slot #1 không còn unit đủ điều kiện (" .. reason .. ") | Roll: " .. rollCount)
@@ -5467,17 +5670,41 @@ elseif (not hasLoadedUnitOnStatPotential(items)) and hasNoUnitSelected(items) th
 addLog("Chưa có unit nào được chọn -> Mở chọn Slot #1.")
 if not handleSwitch("Chưa chọn unit") then break end
 else
-local pct = getWorthinessPercent(items)
+local pct, anchored = getWorthinessPercent(items)
 local sss = detectSSSByStatLine(items)
+if anchored then
+anchoredCount = anchoredCount + 1
+elseif anchoredCount >= 3 then
+pct = nil
+end
 if not pct then
 worthMissCount = worthMissCount + 1
 setStatus("Chờ % Worthiness... (" .. worthMissCount .. ") | Roll: " .. rollCount)
-if worthMissCount == 4 then
-addLog("Chưa đọc được % Worthiness (màn có thể đang tải hoặc khác ngôn ngữ UI). Bấm ĐỌC THỬ để kiểm tra.")
+if worthMissCount == 3 and closeGameWindows(true) > 0 then
+task.wait(0.4)
+end
+if worthMissCount >= 7 then
+worthMissCount = 0
+worthStage = worthStage + 1
+lastSig, lastAct = nil, nil
+if worthStage == 1 or worthStage == 3 then
+addLog("Không thấy Worthiness -> mở lại màn Stat (lần sửa " .. worthStage .. ")")
+refreshStatScreen()
+elseif worthStage == 2 then
+addLog("Vẫn không thấy Worthiness -> chọn lại unit")
+local okS, errS = switchToFirstSlot("Màn Stat lỗi", false)
+unitActionCount = 0
+if not okS then addLog("Chọn lại unit chưa được: " .. tostring(errS)) end
+else
+stopLoop("Dừng: màn Stat lỗi, không đọc được Worthiness | Roll: " .. rollCount)
+break
+end
+if not isRunning then break end
 end
 task.wait(0.8)
 else
 worthMissCount = 0
+worthStage = 0
 local sig = buildSignature(items, pct, sss.hasTarget)
 if sss.hasTarget then
 if lastAct == "CONVERT" and sig == lastSig then
@@ -5492,10 +5719,12 @@ else
 if lastAct == "CONVERT" then
 unitActionCount = unitActionCount + 1
 end
+if lastAct then real() end
 convertStall = 0
 if not doConvertAction(items, sss, sig) then break end
 end
 elseif pct < cfg.minPercent then
+if lastAct then real() end
 if not handleSwitch(pct .. "% dưới mốc " .. cfg.minPercent .. "%") then break end
 else
 if lastAct == "ROLL" and sig == lastSig then
@@ -5508,6 +5737,7 @@ if not doRollAction(items, pct, sig) then break end
 end
 else
 rollStall = 0
+if lastAct then real() end
 if not doRollAction(items, pct, sig) then break end
 end
 end
@@ -5515,12 +5745,464 @@ end
 end
 end
 end)
+end
+ui.btnToggleRun.MouseButton1Click:Connect(function() ui.toggleRun() end)
+refreshTargetBtns()
+refreshAutoFilterBtn()
+refreshSavedBtns()
+addLog("Đã tải v6.23")
+local function setupAuto()
+PathMode.auto = true
+local st = ui.autoSt
+if not (st.recs and st.recs.inf) and type(readfile) == "function" then
+pcall(function()
+local r = game:GetService("HttpService"):JSONDecode(readfile("ACX_routes.json"))
+if type(r) == "table" and type(r.recs) == "table" then
+st.recs, st.lobby, st.farm = r.recs, r.lobby, r.farm
+addLog("Dùng đường đi đã ghi từ acc khác")
+end
 end)
-addLog("Đã tải v6.16")
+end
+st.recs = st.recs or {}
+st.recs.trf = nil
+st.hours = st.hours or 4
+local KINDS = { inf = "LOBBY → INFINITY", exit = "TRẬN → LOBBY", again = "THUA → CHƠI LẠI" }
+local recording, recConns, recLast = nil, {}, 0
+local loopId = 0
+local replaying = false
+local function save() return ui.autoSave() end
+local function saveShared()
+pcall(function() writefile("ACX_routes.json", ui.autoJson({ recs = st.recs, lobby = st.lobby, farm = st.farm })) end)
+end
+local function count(k) return st.recs[k] and #st.recs[k] or 0 end
+local function fmtLeft()
+local s = math.max(0, (st.nextAt or os.time()) - os.time())
+return string.format("%dh%02dm", math.floor(s / 3600), math.floor(s % 3600 / 60))
+end
+local function refresh()
+ui.btnAuto.Text = st.on and "TẮT AUTO" or "BẬT AUTO FARM + QUAY STAT"
+ui.btnAuto.BackgroundColor3 = st.on and Color3.fromRGB(185, 28, 28) or Color3.fromRGB(21, 128, 61)
+for k, b in pairs(ui.recBtns) do
+if recording == k then
+b.Text = "■ XONG (" .. count(k) .. " nút)"
+b.BackgroundColor3 = Color3.fromRGB(185, 28, 28)
+else
+b.Text = "● GHI: " .. KINDS[k] .. (count(k) > 0 and (" ✓" .. count(k)) or "")
+b.BackgroundColor3 = count(k) > 0 and Color3.fromRGB(4, 120, 87) or Color3.fromRGB(71, 85, 105)
+end
+end
+end
+local function info(msg)
+ui.lblAuto.Text = msg
+setStatus(msg)
+end
+local queued = false
+local function ensureQueue()
+if queued then return true end
+local q = queue_on_teleport or queueonteleport or (type(syn) == "table" and syn.queue_on_teleport)
+if type(q) ~= "function" then return false end
+local ok = pcall(q, 'repeat task.wait(1) until game:IsLoaded() and game:GetService("Players").LocalPlayer\ntask.wait(3)\nloadstring(readfile("ACX_main.lua"))()')
+queued = ok
+return ok
+end
+local prompts = {}
+local PPS = game:GetService("ProximityPromptService")
+local function ppKey(pr) return tostring(pr.ActionText) .. "|" .. tostring(pr.ObjectText) end
+pcall(function()
+table.insert(cleanupConns, PPS.PromptShown:Connect(function(pr) prompts[pr] = true end))
+table.insert(cleanupConns, PPS.PromptHidden:Connect(function(pr) prompts[pr] = nil end))
+end)
+local function btnText(b)
+local out = {}
+if b:IsA("TextButton") and b.Text ~= "" then table.insert(out, b.Text) end
+for _, d in ipairs(b:GetDescendants()) do
+if #out >= 3 then break end
+if d:IsA("TextLabel") and d.Visible and d.Text ~= "" then table.insert(out, d.Text) end
+end
+return (string.gsub(cleanLower(table.concat(out, " ")), "[%d%p%s]+", " "))
+end
+local function pathOf(b)
+local path, cur = {}, b
+while cur and cur ~= playerGui do
+local idx = 1
+for _, c in ipairs(cur.Parent:GetChildren()) do
+if c == cur then break end
+if c.Name == cur.Name then idx = idx + 1 end
+end
+table.insert(path, 1, { n = cur.Name, i = idx })
+cur = cur.Parent
+end
+return path
+end
+local function rootPart()
+local ch = player.Character
+return ch and ch:FindFirstChild("HumanoidRootPart")
+end
+local function stopRec()
+for _, c in ipairs(recConns) do pcall(function() c:Disconnect() end) end
+recConns = {}
+if recording then addLog("Ghi xong " .. KINDS[recording] .. ": " .. count(recording) .. " nút") end
+recording = nil
+save()
+saveShared()
+refresh()
+end
+local function startRec(kind)
+stopRec()
+recording = kind
+st.recs[kind] = {}
+if kind == "inf" then st.lobby = game.PlaceId else st.farm = game.PlaceId end
+recLast = os.clock()
+ensureQueue()
+local function hook(b)
+if not b:IsA("GuiButton") or isOwnBotGui(b) then return end
+local top = b:FindFirstAncestorOfClass("ScreenGui")
+if top and top.Name == "TouchGui" then return end
+table.insert(recConns, b.Activated:Connect(function()
+if recording ~= kind then return end
+local r = rootPart()
+local step = { p = pathOf(b), t = btnText(b), gap = math.floor((os.clock() - recLast) * 10) / 10 }
+if r then step.pos = { r.Position.X, r.Position.Y, r.Position.Z } end
+recLast = os.clock()
+table.insert(st.recs[kind], step)
+save() -- lưu ngay: nút cuối thường làm chuyển map
+saveShared()
+addLog("Ghi nút #" .. #st.recs[kind] .. ": " .. b.Name .. " '" .. step.t .. "'")
+refresh()
+end))
+end
+for _, d in ipairs(playerGui:GetDescendants()) do hook(d) end
+pcall(function()
+table.insert(recConns, PPS.PromptTriggered:Connect(function(pr)
+if recording ~= kind then return end
+local r = rootPart()
+local step = { pp = ppKey(pr), t = pr.ActionText, gap = math.floor((os.clock() - recLast) * 10) / 10 }
+if r then step.pos = { r.Position.X, r.Position.Y, r.Position.Z } end
+recLast = os.clock()
+table.insert(st.recs[kind], step)
+save()
+saveShared()
+addLog("Ghi nút E #" .. #st.recs[kind] .. ": " .. step.pp)
+refresh()
+end))
+end)
+table.insert(recConns, playerGui.DescendantAdded:Connect(function(d) task.defer(hook, d) end))
+save()
+refresh()
+info("Đang ghi " .. KINDS[kind] .. ": bấm từng nút trong game như bình thường")
+end
+local function resolve(step)
+if step.pp then
+for pr in pairs(prompts) do
+if pr.Parent and pr.Enabled ~= false and ppKey(pr) == step.pp then return pr end
+end
+return nil
+end
+local cands = { { o = playerGui, s = 0 } }
+for _, seg in ipairs(step.p) do
+local nxt = {}
+for _, c in ipairs(cands) do
+local idx = 0
+for _, ch in ipairs(c.o:GetChildren()) do
+if ch.Name == seg.n then
+idx = idx + 1
+table.insert(nxt, { o = ch, s = c.s + (idx == seg.i and 0 or 1) })
+end
+end
+end
+cands = nxt
+if #cands == 0 then break end
+end
+local ok = {}
+for _, c in ipairs(cands) do
+if c.o:IsA("GuiButton") and isHierarchyVisible(c.o) then table.insert(ok, c) end
+end
+if #ok == 0 and step.t ~= "" and step.t ~= " " then
+local sgui = playerGui:FindFirstChild(step.p[1].n)
+for _, d in ipairs(sgui and sgui:GetDescendants() or {}) do
+if d:IsA("GuiButton") and isHierarchyVisible(d) and btnText(d) == step.t then
+table.insert(ok, { o = d, s = d.Name == step.p[#step.p].n and 0 or 5 })
+end
+end
+end
+local best, bs = nil, 1e9
+for _, c in ipairs(ok) do
+local same = btnText(c.o) == step.t
+if same or #ok == 1 then
+local sc = c.s + (same and 0 or 10) + (isGuiVisible(c.o) and 0 or 3)
+if sc < bs then best, bs = c.o, sc end
+end
+end
+return best
+end
+local function ready(step)
+local b = resolve(step)
+if not b then return nil end
+if step.pp then return b end
+if not isGuiVisible(b) then
+local sf = PathMode.findScroll(b)
+if sf and isGuiVisible(sf) then ensureVisibleInScroll(sf, b) end
+return isGuiVisible(b) and b or nil
+end
+return b
+end
+local function moveTo(pos)
+local r = rootPart()
+if not (r and pos) then return end
+local v = Vector3.new(pos[1], pos[2], pos[3])
+if (r.Position - v).Magnitude > 12 then
+pcall(function() r.CFrame = CFrame.new(pos[1], pos[2] + 1, pos[3]) end)
+task.wait(1)
+end
+end
+local function replay(kind, alive)
+local steps = st.recs[kind]
+if not steps or #steps == 0 then return false, "chưa ghi " .. KINDS[kind] end
+local canMove = kind == "inf"
+if canMove then moveTo(steps[1].pos) end
+for i, step in ipairs(steps) do
+if not alive() then return false, "đã dừng" end
+info(string.format("AUTO %s: nút %d/%d", KINDS[kind], i, #steps))
+local nextStep = steps[i + 1]
+local skip = false
+local function look()
+if not alive() then return true end
+local b = ready(step)
+if b then return b end
+if nextStep and ready(nextStep) then skip = true return true end
+return nil
+end
+local b = waitUntil(look, i == 1 and 40 or 20, 0.4)
+if not b and canMove then
+moveTo(step.pos)
+b = waitUntil(look, 12, 0.4)
+end
+if not alive() then return false, "đã dừng" end
+if not b then return false, "không thấy nút #" .. i .. " '" .. step.t .. "'" end
+if not skip then
+task.wait(math.clamp(step.gap or 1, 0.6, 2.5))
+b = ready(step) or b
+local function moved()
+if step.pp then return nextStep ~= nil and ready(nextStep) ~= nil end
+if (not b.Parent) or (not isGuiVisible(b)) then return true end
+return nextStep ~= nil and ready(nextStep) ~= nil
+end
+local pre = moved()
+if step.pp then
+pcall(function() b:InputHoldBegin() end)
+task.wait((b.HoldDuration or 0) + 0.15)
+pcall(function() b:InputHoldEnd() end)
+if nextStep and not waitUntil(moved, 4, 0.25) and type(fireproximityprompt) == "function" then
+pcall(fireproximityprompt, b)
+end
+else
+Touch.tapButton(b, "AUTO", function() return true end, true)
+end
+if nextStep and not step.pp and not pre and not waitUntil(moved, 5, 0.25) then
+if not Touch.tapButton(b, "AUTO", moved, true) then
+fireButtonNoTouch(b)
+waitUntil(moved, 2, 0.2)
+end
+end
+end
+end
+return true
+end
+local function inLobby()
+if game.PlaceId ~= st.lobby then return false end
+if st.lobby ~= st.farm then return true end
+return st.recs.inf ~= nil and st.recs.inf[1] ~= nil and resolve(st.recs.inf[1]) ~= nil
+end
+local function rollAll(alive)
+local real0 = PathMode.rollReal or 0
+for try = 1, 3 do
+info("AUTO: quay stat (lần " .. try .. "/3)")
+cfg.autoTeleport, cfg.autoFilter, cfg.autoSwitch = true, true, true
+PathMode.rollReason = nil
+if not isRunning then ui.toggleRun() end
+local seen, seenAt = PathMode.rollReal or 0, os.clock()
+while isRunning do
+task.wait(1)
+if not alive() then
+stopLoop("AUTO tắt")
+return false
+end
+if (PathMode.rollReal or 0) ~= seen then
+seen, seenAt = PathMode.rollReal, os.clock()
+elseif os.clock() - seenAt > 240 then
+stopLoop("AUTO: 4 phút không quay được lần nào")
+end
+end
+local why = tostring(PathMode.rollReason or "")
+if string.find(why, "thủ công", 1, true) then return false end
+addLog("AUTO: quay xong -> " .. why)
+local rolled = (PathMode.rollReal or 0) > real0
+if (not rolled) and try == 1 then
+addLog("AUTO: chưa quay được lần nào, thử lại 1 lần cho chắc")
+elseif string.find(why, "không còn unit", 1, true) or string.find(why, "Không còn unit", 1, true)
+or string.find(why, "hết lượt", 1, true) then
+return true
+end
+task.wait(5)
+end
+if (st.rejoin or 0) < 2 then
+st.rejoin = (st.rejoin or 0) + 1
+save()
+ensureQueue()
+addLog("AUTO: màn Stat lỗi 3 lần -> vào lại lobby (lần " .. st.rejoin .. "/2)")
+info("AUTO: màn Stat lỗi, đang vào lại lobby")
+pcall(function() game:GetService("TeleportService"):Teleport(game.PlaceId, player) end)
+waitUntil(function() return not alive() end, 60, 1)
+end
+addLog("AUTO: quay stat vẫn lỗi -> đi farm tiếp, kỳ sau quay lại")
+return true
+end
+local function setOn(on, why)
+st.on = on
+loopId = loopId + 1
+save()
+refresh()
+if why then
+info(why)
+addLog(why)
+end
+end
+local function startLoop(delaySec)
+loopId = loopId + 1
+local my = loopId
+local function alive() return st.on and loopId == my and screenGui.Parent ~= nil end
+task.spawn(function()
+for i = delaySec, 1, -1 do
+if not alive() then return end
+info("AUTO chạy sau " .. i .. "s (bấm TẮT AUTO nếu muốn dừng)")
+task.wait(1)
+end
+local fails = 0
+while alive() do
+local due = os.time() >= st.nextAt
+local kind = nil
+if inLobby() then
+if due then
+if not rollAll(alive) then
+if alive() then setOn(false, "AUTO tắt vì bạn dừng quay tay") end
+return
+end
+st.nextAt = os.time() + st.hours * 3600
+st.rejoin = 0
+save()
+closeGameWindows(false)
+end
+kind = "inf"
+elseif due then
+kind = "exit"
+elseif count("again") > 0 and ready(st.recs.again[1]) then
+replay("again", alive)
+task.wait(5)
+else
+info("AUTO: đang farm | quay stat sau " .. fmtLeft())
+task.wait(5)
+end
+if kind and alive() then
+local wasLobby = kind == "inf"
+local ok, err = replay(kind, alive)
+local moved = ok and waitUntil(function() return (not alive()) or inLobby() ~= wasLobby end, 60, 1)
+if not alive() then return end
+if moved then
+fails = 0
+else
+fails = fails + 1
+addLog("AUTO: " .. KINDS[kind] .. " chưa được (" .. (err or "bấm hết nút nhưng chưa chuyển map") .. ") lần " .. fails)
+if kind == "exit" and count("again") > 0 and ready(st.recs.again[1]) then replay("again", alive) end
+local waitS = math.min(15 * fails, 300)
+info("AUTO: lỗi " .. KINDS[kind] .. ", thử lại sau " .. waitS .. "s")
+waitUntil(function() return not alive() end, waitS, 1)
+end
+end
+end
+end)
+end
+table.insert(cleanupConns, { Disconnect = function()
+loopId = loopId + 1
+for _, c in ipairs(recConns) do pcall(function() c:Disconnect() end) end
+end })
+local function canPersist()
+if type(writefile) ~= "function" or type(readfile) ~= "function" then
+info("Executor không có writefile/readfile nên AUTO không chạy qua map được")
+return false
+end
+return true
+end
+ui.btnAuto.MouseButton1Click:Connect(function()
+if st.on then
+setOn(false, "Đã tắt AUTO")
+if isRunning then stopLoop("AUTO tắt") end
+if isTransferRunning then stopTransfer("AUTO tắt") end
+return
+end
+if recording then stopRec() end
+if not canPersist() then return end
+if count("inf") == 0 or count("exit") == 0 then
+info("Cần GHI đủ 2 đường: LOBBY → INFINITY và TRẬN → LOBBY")
+return
+end
+if isTransferRunning then stopTransfer("Dừng chuyển stat để chạy AUTO") end
+st.nextAt = os.time() + st.hours * 3600
+setOn(true)
+if not ensureQueue() then
+addLog("Executor không có queue_on_teleport: hãy cho script vào thư mục autoexec để tự chạy lại sau khi chuyển map")
+end
+addLog("BẬT AUTO: mỗi " .. st.hours .. " giờ về lobby quay stat")
+startLoop(3)
+end)
+ui.btnRollNow.MouseButton1Click:Connect(function()
+if not st.on then info("Bật AUTO trước rồi mới bấm QUAY NGAY") return end
+st.nextAt = os.time()
+save()
+addLog("AUTO: quay stat ngay")
+end)
+for k, b in pairs(ui.recBtns) do
+b.MouseButton1Click:Connect(function()
+if st.on then info("Tắt AUTO trước khi ghi") return end
+if not canPersist() then return end
+if recording == k then
+stopRec()
+info("Đã lưu " .. KINDS[k] .. " (" .. count(k) .. " nút)")
+else
+startRec(k)
+end
+end)
+end
+for k, b in pairs(ui.testBtns) do
+b.MouseButton1Click:Connect(function()
+if st.on or recording or replaying then info("Tắt AUTO / dừng ghi trước khi thử") return end
+replaying = true
+ensureQueue()
+task.spawn(function()
+local ok, err = replay(k, function() return screenGui.Parent ~= nil and not st.on end)
+replaying = false
+info("THỬ " .. KINDS[k] .. ": " .. (ok and "đã bấm hết nút" or tostring(err)))
+addLog(ui.lblAuto.Text)
+end)
+end)
+end
+ui.btnCopyRec.MouseButton1Click:Connect(function()
+if type(setclipboard) ~= "function" then info("Executor không có setclipboard") return end
+setclipboard(ui.autoJson({ lobby = st.lobby, farm = st.farm, recs = st.recs }))
+info("Đã copy đường đi vào clipboard")
+end)
+refresh()
+if st.on then
+ensureQueue()
+switchTab("AUTO")
+addLog("AUTO đang bật, " .. (inLobby() and "đang ở lobby" or "đang ở trận") .. " | quay stat sau " .. fmtLeft())
+startLoop(10)
+end
+end
+setupAuto()
 end, function(e) return tostring(e) .. "\n" .. tostring(debug.traceback()) end)
 if not __ok then
 pcall(function()
-local msg = "LOI v6.16:\n" .. tostring(__err)
+local msg = "LOI v6.23:\n" .. tostring(__err)
 warn(msg)
 print(msg)
 if type(setclipboard) == "function" then pcall(setclipboard, msg) end
@@ -5545,3 +6227,8 @@ l.Text = msg
 l.Parent = g
 end)
 end
+]===]
+if type(writefile) == "function" then pcall(writefile, "ACX_main.lua", ACX_SRC) end
+local f, e = loadstring(ACX_SRC)
+if not f then warn("ACX loi bien dich: " .. tostring(e)) return end
+f()
