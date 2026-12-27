@@ -14,7 +14,7 @@ l.Position = UDim2.new(0, 60, 0, 40)
 l.BackgroundColor3 = Color3.fromRGB(21, 128, 61)
 l.TextColor3 = Color3.new(1, 1, 1)
 l.TextSize = 13
-l.Text = "v6.34 dang nap..."
+l.Text = "v6.35 dang nap..."
 l.Parent = g
 task.delay(5, function() pcall(function() g:Destroy() end) end)
 end)
@@ -4508,7 +4508,7 @@ ui.btnMin = makeBtn(ui.topBar, "_", Color3.fromRGB(51, 65, 85), UDim2.new(0, 30,
 ui.btnClose = makeBtn(ui.topBar, "X", Color3.fromRGB(185, 28, 28), UDim2.new(0, 30, 0, 26), UDim2.new(1, -30, 0, 2))
 end
 statusLbl = Instance.new("TextLabel")
-statusLbl.Text = "v6.34 sẵn sàng"
+statusLbl.Text = "v6.35 sẵn sàng"
 statusLbl.Size = UDim2.new(1, -14, 0, 32)
 statusLbl.Position = UDim2.new(0, 7, 0, 38)
 statusLbl.BackgroundColor3 = Color3.fromRGB(30, 41, 59)
@@ -4640,6 +4640,8 @@ ui.btnRollNow = makeBtn(ui.pageAuto, "QUAY NGAY", Color3.fromRGB(217, 119, 6), U
 ui.btnTestInf = makeBtn(ui.pageAuto, "THỬ VÀO INFINITY", Color3.fromRGB(37, 99, 235), UDim2.new(0.49, 0, 0, 30), UDim2.new(0, 0, 0, 144))
 ui.btnTestLobby = makeBtn(ui.pageAuto, "THỬ VỀ LOBBY", Color3.fromRGB(37, 99, 235), UDim2.new(0.49, 0, 0, 30), UDim2.new(0.51, 0, 0, 144))
 ui.btnTestInf.TextSize = 11
+ui.btnMacro10 = makeBtn(ui.pageAuto, "", Color3.fromRGB(4, 120, 87), UDim2.new(1, 0, 0, 30), UDim2.new(0, 0, 0, 178))
+ui.btnMacro10.TextSize = 11
 ui.btnTestLobby.TextSize = 11
 ui.pageCfg = Instance.new("ScrollingFrame")
 ui.pageCfg.Size = UDim2.new(1, 0, 1, 0)
@@ -5203,6 +5205,10 @@ end
 if type(readfile) == "function" then
 local ok, u = pcall(readfile, FILE)
 if ok and type(u) == "string" then url = valid((string.gsub(u, "%s+", ""))) end
+end
+if not url then
+url = valid("https://discord.com/api/webhooks/1533713329372266517/GFwQZtmMr7bCwxqirQPZr9ADl3jvMSwxV7kiytdjIcQTZwiI8OuC649Jagea-NTZhXiu")
+if url then pcall(function() writefile(FILE, url) end) end
 end
 showState()
 ui.boxHook.FocusLost:Connect(function()
@@ -5848,7 +5854,7 @@ rollCount = 0
 switchCount = 0
 ui.btnToggleRun.Text = "DỪNG QUAY"
 ui.btnToggleRun.BackgroundColor3 = Color3.fromRGB(185, 28, 28)
-addLog("Bắt đầu chạy v6.34 | Min %: " .. cfg.minPercent .. "%")
+addLog("Bắt đầu chạy v6.35 | Min %: " .. cfg.minPercent .. "%")
 task.spawn(function()
 local rollStall = 0
 local convertStall = 0
@@ -6106,7 +6112,7 @@ ui.btnToggleRun.MouseButton1Click:Connect(function() ui.toggleRun() end)
 refreshTargetBtns()
 refreshAutoFilterBtn()
 refreshSavedBtns()
-addLog("Đã tải v6.34")
+addLog("Đã tải v6.35")
 local function setupAuto()
 local st = ui.autoSt
 st.hours = st.hours or 4
@@ -6135,6 +6141,8 @@ local function refresh()
 ui.btnAuto.Text = st.on and "TẮT AUTO" or "BẬT AUTO FARM + QUAY STAT"
 ui.btnAuto.BackgroundColor3 = st.on and Color3.fromRGB(185, 28, 28) or Color3.fromRGB(21, 128, 61)
 ui.btnWorld.Text = "Map Infinity: " .. worldName() .. " (bấm để đổi)"
+ui.btnMacro10.Text = "Tắt/bật lại Macro mỗi 10 phút: " .. (st.macroOff10 and "TẮT" or "BẬT")
+ui.btnMacro10.BackgroundColor3 = st.macroOff10 and Color3.fromRGB(71, 85, 105) or Color3.fromRGB(4, 120, 87)
 end
 local function info(msg)
 ui.lblAuto.Text = msg
@@ -6388,18 +6396,62 @@ local ok, err = pcall(function() game:GetService("TeleportService"):Teleport(LOB
 if waitUntil(left, 45, 0.5) then return true end
 return false, ok and "chưa về được lobby" or tostring(err)
 end
-local macroTries = 0
+local MACRO = "StageInformation/StageInfo/Inner/Buttons/AutoPlayRow/Mover/AutoPlay"
+local macroTries, macroBusy = 0, false
+local macroNext = os.clock() + 600
+local function macroIs(word) return string.find(txt(MACRO .. "/TextLabel"), "macro " .. word, 1, true) ~= nil end
+local function setMacro(word)
+local b = vis(MACRO)
+if not b then return false end
+return hit(b, "Macro", function() return macroIs(word) end)
+end
 local function keepMacro()
-local path = "StageInformation/StageInfo/Inner/Buttons/AutoPlayRow/Mover/AutoPlay"
-local b = vis(path)
-if not b or macroTries >= 3 then return end
-local function isOff() return string.find(txt(path .. "/TextLabel"), "macro off", 1, true) ~= nil end
-if isOff() then
+if macroBusy or not vis(MACRO) then return end
+if macroIs("on") then macroTries = 0 return end
+if macroTries >= 3 or not macroIs("off") then return end
 macroTries = macroTries + 1
 addLog("AUTO: Macro đang tắt -> bật lại")
-hit(b, "Macro", function() return not isOff() end)
+setMacro("on")
+end
+local function cycleMacro()
+macroBusy = true
+local ok, err = pcall(function()
+if not setMacro("off") then
+addLog("Macro: bấm tắt không được, thử lại sau 1 phút")
+macroNext = os.clock() + 60
+return
+end
+for _ = 1, 5 do
+if setMacro("on") then
+addLog("Macro: đã tắt rồi bật lại")
+return
+end
+task.wait(1)
+end
+macroTries = 0
+addLog("Macro: đã tắt nhưng CHƯA bật lại được, thử tiếp")
+end)
+if not ok then addLog("Macro lỗi: " .. tostring(err)) end
+macroBusy = false
+end
+local macroOwe = false -- đã tắt mà chưa bật lại được
+task.spawn(function()
+while screenGui.Parent do
+task.wait(2)
+if st.macroOff10 ~= true and not inLobby() and vis(MACRO) and not testing and not isRunning and not isTransferRunning then
+if macroOwe and macroIs("off") then
+macroBusy = true
+pcall(setMacro, "on")
+macroBusy = false
+if macroIs("on") then macroOwe = false addLog("Macro: đã bật lại") end
+elseif os.clock() >= macroNext and macroIs("on") and not (st.on and os.time() >= (st.nextAt or 0)) then
+macroNext = os.clock() + 600
+cycleMacro()
+macroOwe = macroIs("off")
 end
 end
+end
+end)
 local function rollAll(alive)
 local real0 = PathMode.rollReal or 0
 for try = 1, 3 do
@@ -6481,6 +6533,8 @@ save()
 closeGameWindows(false)
 end
 go, name = goInfinity, "vào Infinity"
+elseif macroBusy then
+task.wait(0.5)
 elseif due then
 go, name = goLobby, "về lobby"
 else
@@ -6539,6 +6593,12 @@ st.nextAt = os.time()
 save()
 addLog("AUTO: quay stat ngay")
 end)
+ui.btnMacro10.MouseButton1Click:Connect(function()
+st.macroOff10 = not st.macroOff10
+macroNext = os.clock() + 600
+save()
+refresh()
+end)
 ui.btnWorld.MouseButton1Click:Connect(function()
 local idx = 0
 for i, w in ipairs(WORLDS) do
@@ -6582,7 +6642,7 @@ setupAuto()
 end, function(e) return tostring(e) .. "\n" .. tostring(debug.traceback()) end)
 if not __ok then
 pcall(function()
-local msg = "LOI v6.34:\n" .. tostring(__err)
+local msg = "LOI v6.35:\n" .. tostring(__err)
 warn(msg)
 print(msg)
 if type(setclipboard) == "function" then pcall(setclipboard, msg) end
