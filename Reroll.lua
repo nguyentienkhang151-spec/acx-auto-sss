@@ -14,7 +14,7 @@ l.Position = UDim2.new(0, 60, 0, 40)
 l.BackgroundColor3 = Color3.fromRGB(21, 128, 61)
 l.TextColor3 = Color3.new(1, 1, 1)
 l.TextSize = 13
-l.Text = "v6.33 dang nap..."
+l.Text = "v6.34 dang nap..."
 l.Parent = g
 task.delay(5, function() pcall(function() g:Destroy() end) end)
 end)
@@ -67,7 +67,8 @@ autoSwitch = true,
 autoFilter = true,
 autoTeleport = true,
 touchSlot = true, -- khi noTouch: vẫn chạm thật riêng thẻ unit/token (slot) và nút Select
-noTouch = true, -- true: không chạm màn hình, chỉ bấm ngầm bằng signal
+touchVer = 2,
+noTouch = false, -- true: không chạm màn hình, chỉ bấm ngầm bằng signal
 touchForSelect = true,
 touchForConvert = true, -- Dùng Touch riêng cho nút Convert (tab CHẠY)
 targetDmg = true,
@@ -149,7 +150,7 @@ local ui = {}
 do
 local http = game:GetService("HttpService")
 local file = "ACX_auto_" .. tostring(player.UserId) .. ".json"
-local KEEP = { "minPercent", "rollDelay", "confirmDelay", "switchDelay", "filterDelay", "targetDmg", "targetSpa", "targetRng", "autoTeleport", "noTouch", "touchSlot", "requireTradeable", "transferMaxCycles" }
+local KEEP = { "minPercent", "rollDelay", "confirmDelay", "switchDelay", "filterDelay", "targetDmg", "targetSpa", "targetRng", "autoTeleport", "noTouch", "touchSlot", "touchVer", "requireTradeable", "transferMaxCycles" }
 ui.autoSt = {}
 if type(readfile) == "function" then
 local ok, data = pcall(function() return http:JSONDecode(readfile(file)) end)
@@ -158,6 +159,8 @@ ui.autoSt = data
 for _, k in ipairs(KEEP) do
 if data.cfg and data.cfg[k] ~= nil then cfg[k] = data.cfg[k] end
 end
+if not (data.cfg and data.cfg.touchVer == 2) then cfg.noTouch, cfg.touchSlot = false, true end
+cfg.touchVer = 2
 end
 end
 function ui.autoJson(t) return http:JSONEncode(t) end
@@ -1554,8 +1557,7 @@ end
 return false
 end
 function Touch.real(btn)
-if not cfg.noTouch then return true end
-if not cfg.touchSlot then return false end
+if cfg.noTouch and not cfg.touchSlot then return false end
 if Touch.covered(btn) then
 addLog("Có bảng lời mời che nút -> bấm ngầm thay vì chạm")
 return false
@@ -1739,10 +1741,11 @@ if (not selCands) or #selCands == 0 then
 return false, "không tìm thấy nút Select"
 end
 local target = selCands[1]
-if cfg.noTouch and not Touch.allow and Touch.real(target) then
+local real = Touch.allow or Touch.real(target)
+if cfg.noTouch and not Touch.allow and real then
 return Touch.with(function() return Touch.tapSelect(selCands, isClosedOverride) end)
 end
-if cfg.noTouch and not Touch.allow then
+if not real then
 return Touch.signalTap(target, "Select", function(b)
 if isClosedOverride then return isClosedOverride(b) end
 if (not b.Parent) or (not isHierarchyVisible(b)) then return true end
@@ -1814,8 +1817,8 @@ function Touch.tapSlot(slotObj)
 if not slotObj or not slotObj.Parent then
 return false, "slot nil"
 end
+if not Touch.allow and not Touch.real(slotObj) then return clickSlotNoTouch(slotObj) end
 if cfg.noTouch and not Touch.allow then
-if not Touch.real(slotObj) then return clickSlotNoTouch(slotObj) end
 return Touch.with(function() return Touch.tapSlot(slotObj) end)
 end
 local primary, alt, ignoreInset = Touch.getCoords(slotObj)
@@ -1841,6 +1844,7 @@ return Touch.with(function() return Touch.tapButton(btn, label, verifyFn, prefer
 end
 return Touch.signalTap(btn, label, verifyFn)
 end
+if not cfg.noTouch and not Touch.real(btn) then return Touch.signalTap(btn, label, verifyFn) end
 if not Touch.getVim() then
 return false, "thiếu VirtualInputManager"
 end
@@ -4504,7 +4508,7 @@ ui.btnMin = makeBtn(ui.topBar, "_", Color3.fromRGB(51, 65, 85), UDim2.new(0, 30,
 ui.btnClose = makeBtn(ui.topBar, "X", Color3.fromRGB(185, 28, 28), UDim2.new(0, 30, 0, 26), UDim2.new(1, -30, 0, 2))
 end
 statusLbl = Instance.new("TextLabel")
-statusLbl.Text = "v6.33 sẵn sàng"
+statusLbl.Text = "v6.34 sẵn sàng"
 statusLbl.Size = UDim2.new(1, -14, 0, 32)
 statusLbl.Position = UDim2.new(0, 7, 0, 38)
 statusLbl.BackgroundColor3 = Color3.fromRGB(30, 41, 59)
@@ -5200,10 +5204,6 @@ if type(readfile) == "function" then
 local ok, u = pcall(readfile, FILE)
 if ok and type(u) == "string" then url = valid((string.gsub(u, "%s+", ""))) end
 end
-if not url then
-url = valid("https://discord.com/api/webhooks/1533713329372266517/GFwQZtmMr7bCwxqirQPZr9ADl3jvMSwxV7kiytdjIcQTZwiI8OuC649Jagea-NTZhXiu")
-if url then pcall(function() writefile(FILE, url) end) end
-end
 showState()
 ui.boxHook.FocusLost:Connect(function()
 local raw = string.gsub(ui.boxHook.Text, "%s+", "")
@@ -5848,7 +5848,7 @@ rollCount = 0
 switchCount = 0
 ui.btnToggleRun.Text = "DỪNG QUAY"
 ui.btnToggleRun.BackgroundColor3 = Color3.fromRGB(185, 28, 28)
-addLog("Bắt đầu chạy v6.33 | Min %: " .. cfg.minPercent .. "%")
+addLog("Bắt đầu chạy v6.34 | Min %: " .. cfg.minPercent .. "%")
 task.spawn(function()
 local rollStall = 0
 local convertStall = 0
@@ -6106,7 +6106,7 @@ ui.btnToggleRun.MouseButton1Click:Connect(function() ui.toggleRun() end)
 refreshTargetBtns()
 refreshAutoFilterBtn()
 refreshSavedBtns()
-addLog("Đã tải v6.33")
+addLog("Đã tải v6.34")
 local function setupAuto()
 local st = ui.autoSt
 st.hours = st.hours or 4
@@ -6582,7 +6582,7 @@ setupAuto()
 end, function(e) return tostring(e) .. "\n" .. tostring(debug.traceback()) end)
 if not __ok then
 pcall(function()
-local msg = "LOI v6.33:\n" .. tostring(__err)
+local msg = "LOI v6.34:\n" .. tostring(__err)
 warn(msg)
 print(msg)
 if type(setclipboard) == "function" then pcall(setclipboard, msg) end
