@@ -14,7 +14,7 @@ l.Position = UDim2.new(0, 60, 0, 40)
 l.BackgroundColor3 = Color3.fromRGB(21, 128, 61)
 l.TextColor3 = Color3.new(1, 1, 1)
 l.TextSize = 13
-l.Text = "v6.30 dang nap..."
+l.Text = "v6.31 dang nap..."
 l.Parent = g
 task.delay(5, function() pcall(function() g:Destroy() end) end)
 end)
@@ -344,7 +344,7 @@ local scanCache, scanCacheT = nil, 0
 local function scanWalk(node, items)
 for _, ch in ipairs(node:GetChildren()) do
 local n = ch.Name
-if n ~= UI_NAME and n ~= "ACX_TouchDot" then
+if n ~= UI_NAME and n ~= "ACX_TouchDot" and n ~= "_LobbyLeaderboards" and n ~= "SurfaceGuiBanner" then
 local skip = false
 if ch:IsA("LayerCollector") then
 skip = not ch.Enabled
@@ -4447,7 +4447,7 @@ ui.btnMin = makeBtn(ui.topBar, "_", Color3.fromRGB(51, 65, 85), UDim2.new(0, 30,
 ui.btnClose = makeBtn(ui.topBar, "X", Color3.fromRGB(185, 28, 28), UDim2.new(0, 30, 0, 26), UDim2.new(1, -30, 0, 2))
 end
 statusLbl = Instance.new("TextLabel")
-statusLbl.Text = "v6.30 sẵn sàng"
+statusLbl.Text = "v6.31 sẵn sàng"
 statusLbl.Size = UDim2.new(1, -14, 0, 32)
 statusLbl.Position = UDim2.new(0, 7, 0, 38)
 statusLbl.BackgroundColor3 = Color3.fromRGB(30, 41, 59)
@@ -5337,12 +5337,39 @@ return false, errApply
 end
 return true, nil
 end
+PathMode.badUnits, PathMode.badStreak = {}, 0
+local function cardName(c)
+local l = c and c:FindFirstChild("UnitName")
+return l and l:IsA("TextLabel") and stripRichText(l.Text) or nil
+end
+local function markBadUnit(why)
+local n = PathMode.lastPick
+PathMode.lastPick = nil
+if not n or PathMode.badUnits[n] then return false end
+PathMode.badUnits[n] = true
+PathMode.badStreak = PathMode.badStreak + 1
+addLog("Bỏ qua unit '" .. n .. "' tới hết lượt này: " .. why)
+return true
+end
+local function badText()
+local t = {}
+for n in pairs(PathMode.badUnits) do table.insert(t, n) end
+table.sort(t)
+return #t > 0 and (" (đã bỏ qua vì không hiện Worthiness: " .. table.concat(t, ", ") .. ")") or ""
+end
 local function rollSlots()
 local cards, sf = PathMode.rollCards()
-if cards then return cards, sf end
+if cards then
+local out = {}
+for _, c in ipairs(cards) do
+local n = cardName(c)
+if not (n and PathMode.badUnits[n]) then table.insert(out, c) end
+end
+return out, sf
+end
 return findUnitSlots()
 end
-local function pickFirstSlotInCollection()
+local function pickSlotOnce()
 PathMode.rollEmpty = false
 if hasLoadedUnitOnStatPotential(scanVisibleLabels()) then
 return true, nil
@@ -5368,7 +5395,7 @@ end
 if (not slots) or #slots == 0 then
 PathMode.rollEmpty = PathMode.rollCards() ~= nil
 if PathMode.rollEmpty then addLog("Danh sách unit trống -> đã quay hết") else logCollectionScrolls() end
-return false, "Không còn unit nào ở Slot #1"
+return false, "Không còn unit nào ở Slot #1" .. badText()
 end
 if ownerScroll then
 pcall(function() ownerScroll.CanvasPosition = Vector2.new(0, 0) end)
@@ -5382,12 +5409,14 @@ waitUnitSettleAfterPick()
 return true, nil
 end
 local curSlots = rollSlots()
+if curSlots[1] then PathMode.lastPick = cardName(curSlots[1]) end
 if #curSlots == 0 then
 if hasLoadedUnitOnStatPotential(scanVisibleLabels()) then
 waitUnitSettleAfterPick()
 return true, nil
 end
-return false, "Không còn unit nào ở Slot #1"
+if PathMode.lastPick and not PathMode.rollCards() then break end
+return false, "Không còn unit nào ở Slot #1" .. badText()
 end
 setStatus("Đang chọn Slot #1 (" .. ev .. ")...")
 addLog("Chọn Slot #1 (" .. curSlots[1].Name .. ") [lần " .. attempt .. " - " .. ev .. "]")
@@ -5433,6 +5462,22 @@ return true, nil
 end
 logSlotStructure(slots[1])
 return false, "Đã kích hoạt Slot #1 nhưng chưa vào được bảng chỉ số"
+end
+local function pickFirstSlotInCollection()
+for _ = 1, 8 do
+PathMode.lastPick = nil
+local ok, err = pickSlotOnce()
+if ok or string.find(tostring(err), "Đã kích hoạt", 1, true) ~= 1 then return ok, err end
+if not markBadUnit("chọn rồi nhưng không vào được bảng chỉ số") then return ok, err end
+if PathMode.badStreak >= 4 then
+return false, "4 unit liền chọn rồi mà không vào được bảng chỉ số" .. (cfg.noTouch and " - có thể game không nhận bấm ngầm, thử bật Chạm màn hình" or "")
+end
+if not isCollectionOpen(scanVisibleLabels()) then
+local okOpen, errOpen = openCollectionFromStatScreen()
+if not okOpen then return false, errOpen end
+end
+end
+return false, "Quá nhiều unit không vào được bảng chỉ số"
 end
 local function statUiReady()
 local items = scanVisibleLabels()
@@ -5561,7 +5606,7 @@ end
 ui.btnDumpBtns.MouseButton1Click:Connect(function()
 local lines = {}
 for _, b in ipairs(playerGui:GetDescendants()) do
-if b:IsA("GuiButton") and ui.seen(b) then
+if b:IsA("GuiButton") and ui.seen(b) and not b:FindFirstAncestor("_LobbyLeaderboards") then
 local parts, cur = {}, b
 while cur and cur ~= playerGui do
 table.insert(parts, 1, cur.Name)
@@ -5591,7 +5636,7 @@ if ui.hasHook() then
 local all = { "PlaceId=" .. tostring(game.PlaceId) .. " | nút: " .. #lines }
 for _, l in ipairs(lines) do table.insert(all, "BTN " .. l) end
 for _, t in ipairs(playerGui:GetDescendants()) do
-if t:IsA("TextLabel") and t.Text ~= "" and ui.seen(t) then
+if t:IsA("TextLabel") and t.Text ~= "" and ui.seen(t) and not t:FindFirstAncestor("_LobbyLeaderboards") then
 local parts, cur = {}, t
 while cur and cur ~= playerGui do
 table.insert(parts, 1, cur.Name)
@@ -5715,11 +5760,12 @@ if isTransferRunning then stopTransfer() end
 isRunning = true
 PathMode.rollId = PathMode.rollId + 1
 local myRoll = PathMode.rollId
+PathMode.badUnits, PathMode.badStreak, PathMode.lastPick = {}, 0, nil
 rollCount = 0
 switchCount = 0
 ui.btnToggleRun.Text = "DỪNG QUAY"
 ui.btnToggleRun.BackgroundColor3 = Color3.fromRGB(185, 28, 28)
-addLog("Bắt đầu chạy v6.30 | Min %: " .. cfg.minPercent .. "%")
+addLog("Bắt đầu chạy v6.31 | Min %: " .. cfg.minPercent .. "%")
 task.spawn(function()
 local rollStall = 0
 local convertStall = 0
@@ -5903,10 +5949,23 @@ if worthStage == 1 or worthStage == 3 then
 addLog("Không thấy Worthiness -> mở lại màn Stat (lần sửa " .. worthStage .. ")")
 refreshStatScreen()
 elseif worthStage == 2 then
-addLog("Vẫn không thấy Worthiness -> chọn lại unit")
+addLog("Vẫn không thấy Worthiness -> chọn unit khác")
+if unitActionCount == 0 and markBadUnit("màn Stat không hiện Worthiness") then
+worthStage = 0
+if PathMode.badStreak >= 4 then
+stopLoop("Dừng: 4 unit liền không hiện Worthiness" .. (cfg.noTouch and " - có thể game không nhận bấm ngầm, thử bật Chạm màn hình" or ""))
+break
+end
+end
 local okS, errS = switchToFirstSlot("Màn Stat lỗi", false)
 unitActionCount = 0
-if not okS then addLog("Chọn lại unit chưa được: " .. tostring(errS)) end
+if not okS then
+addLog("Chọn lại unit chưa được: " .. tostring(errS))
+if string.find(tostring(errS), "Không còn unit", 1, true) then
+stopLoop("Dừng: " .. errS .. " | Roll: " .. rollCount)
+break
+end
+end
 else
 stopLoop("Dừng: màn Stat lỗi, không đọc được Worthiness | Roll: " .. rollCount)
 break
@@ -5917,6 +5976,7 @@ task.wait(0.8)
 else
 worthMissCount = 0
 worthStage = 0
+PathMode.badStreak = 0
 local sig = buildSignature(items, pct, sss.hasTarget)
 if sss.hasTarget then
 if lastAct == "CONVERT" and sig == lastSig then
@@ -5962,7 +6022,7 @@ ui.btnToggleRun.MouseButton1Click:Connect(function() ui.toggleRun() end)
 refreshTargetBtns()
 refreshAutoFilterBtn()
 refreshSavedBtns()
-addLog("Đã tải v6.30")
+addLog("Đã tải v6.31")
 local function setupAuto()
 local st = ui.autoSt
 st.hours = st.hours or 4
@@ -6438,7 +6498,7 @@ setupAuto()
 end, function(e) return tostring(e) .. "\n" .. tostring(debug.traceback()) end)
 if not __ok then
 pcall(function()
-local msg = "LOI v6.30:\n" .. tostring(__err)
+local msg = "LOI v6.31:\n" .. tostring(__err)
 warn(msg)
 print(msg)
 if type(setclipboard) == "function" then pcall(setclipboard, msg) end
