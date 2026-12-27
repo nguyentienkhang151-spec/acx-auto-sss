@@ -14,7 +14,7 @@ l.Position = UDim2.new(0, 60, 0, 40)
 l.BackgroundColor3 = Color3.fromRGB(21, 128, 61)
 l.TextColor3 = Color3.new(1, 1, 1)
 l.TextSize = 13
-l.Text = "v6.23 dang nap..."
+l.Text = "v6.24 dang nap..."
 l.Parent = g
 task.delay(5, function() pcall(function() g:Destroy() end) end)
 end)
@@ -4389,7 +4389,7 @@ ui.btnMin = makeBtn(ui.topBar, "_", Color3.fromRGB(51, 65, 85), UDim2.new(0, 30,
 ui.btnClose = makeBtn(ui.topBar, "X", Color3.fromRGB(185, 28, 28), UDim2.new(0, 30, 0, 26), UDim2.new(1, -30, 0, 2))
 end
 statusLbl = Instance.new("TextLabel")
-statusLbl.Text = "v6.23 sẵn sàng"
+statusLbl.Text = "v6.24 sẵn sàng"
 statusLbl.Size = UDim2.new(1, -14, 0, 32)
 statusLbl.Position = UDim2.new(0, 7, 0, 38)
 statusLbl.BackgroundColor3 = Color3.fromRGB(30, 41, 59)
@@ -4541,8 +4541,22 @@ ui.btnCopyLog = makeBtn(ui.pageLog, "COPY LOG", Color3.fromRGB(29, 78, 216), UDi
 ui.btnClearLog = makeBtn(ui.pageLog, "XÓA LOG", Color3.fromRGB(153, 27, 27), UDim2.new(0.32, 0, 0, 28), UDim2.new(0.68, 0, 0, 0))
 local logScroll = Instance.new("ScrollingFrame")
 ui.btnDumpBtns = makeBtn(ui.pageLog, "DUMP NÚT (path)", Color3.fromRGB(21, 128, 61), UDim2.new(1, 0, 0, 26), UDim2.new(0, 0, 0, 32))
-logScroll.Size = UDim2.new(1, 0, 1, -64)
-logScroll.Position = UDim2.new(0, 0, 0, 62)
+ui.boxHook = Instance.new("TextBox")
+ui.boxHook.Size = UDim2.new(0.66, 0, 0, 28)
+ui.boxHook.Position = UDim2.new(0, 0, 0, 62)
+ui.boxHook.BackgroundColor3 = Color3.fromRGB(30, 41, 59)
+ui.boxHook.TextColor3 = Color3.fromRGB(241, 245, 249)
+ui.boxHook.PlaceholderColor3 = Color3.fromRGB(148, 163, 184)
+ui.boxHook.Font = Enum.Font.Gotham
+ui.boxHook.TextSize = 10
+ui.boxHook.Text = ""
+ui.boxHook.ClearTextOnFocus = false
+ui.boxHook.ClipsDescendants = true
+ui.boxHook.Parent = ui.pageLog
+addCorner(ui.boxHook, 6)
+ui.btnSendLog = makeBtn(ui.pageLog, "GỬI LOG", Color3.fromRGB(88, 101, 242), UDim2.new(0.32, 0, 0, 28), UDim2.new(0.68, 0, 0, 62))
+logScroll.Size = UDim2.new(1, 0, 1, -96)
+logScroll.Position = UDim2.new(0, 0, 0, 94)
 logScroll.BackgroundColor3 = Color3.fromRGB(15, 23, 42)
 logScroll.ScrollBarThickness = 5
 logScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
@@ -5039,6 +5053,103 @@ else
 addLog("Token nhiều SSS: TẮT")
 end
 end)
+local function setupWebhook()
+local FILE = "ACX_webhook.txt"
+local url = nil
+local function valid(u)
+return string.match(u, "^https://[%w%.]*discord%.com/api/webhooks/%d+/[%w_%-]+$")
+or string.match(u, "^https://discordapp%.com/api/webhooks/%d+/[%w_%-]+$")
+end
+local function showState()
+ui.boxHook.Text = ""
+ui.boxHook.PlaceholderText = url and "Webhook đã lưu ✓ (dán link mới để đổi)" or "Dán link webhook Discord vào đây"
+end
+if type(readfile) == "function" then
+local ok, u = pcall(readfile, FILE)
+if ok and type(u) == "string" then url = valid((string.gsub(u, "%s+", ""))) end
+end
+if not url then
+url = valid("https://discord.com/api/webhooks/1533713329372266517/GFwQZtmMr7bCwxqirQPZr9ADl3jvMSwxV7kiytdjIcQTZwiI8OuC649Jagea-NTZhXiu")
+if url then pcall(function() writefile(FILE, url) end) end
+end
+showState()
+ui.boxHook.FocusLost:Connect(function()
+local raw = string.gsub(ui.boxHook.Text, "%s+", "")
+if raw == "" then return end
+local u = valid(raw)
+if not u then
+setStatus("Link webhook không đúng (phải bắt đầu bằng https://discord.com/api/webhooks/)")
+return
+end
+url = u
+local saved = pcall(function() writefile(FILE, u) end)
+showState()
+setStatus(saved and "Đã lưu webhook." or "Đã nhận webhook (máy không cho lưu file, lần sau dán lại).")
+end)
+function ui.hasHook() return url ~= nil end
+function ui.sendHook(fileName, content, message)
+if not url then return false end
+local req = request or http_request or (type(syn) == "table" and syn.request) or (type(http) == "table" and http.request)
+if type(req) ~= "function" then
+setStatus("Executor không có hàm request để gửi webhook")
+return false
+end
+task.spawn(function()
+local bd = "----ACX" .. tostring(math.random(100000, 999999)) .. tostring(os.time())
+local payload = game:GetService("HttpService"):JSONEncode({
+content = "[" .. player.Name .. "] " .. tostring(message or fileName),
+allowed_mentions = { parse = {} },
+})
+local body = table.concat({
+"--" .. bd,
+'Content-Disposition: form-data; name="payload_json"',
+"Content-Type: application/json",
+"",
+payload,
+"--" .. bd,
+'Content-Disposition: form-data; name="files[0]"; filename="' .. fileName .. '"',
+"Content-Type: text/plain; charset=utf-8",
+"",
+content,
+"--" .. bd .. "--",
+"",
+}, "\r\n")
+for try = 1, 2 do
+local ok, res = pcall(req, {
+Url = url,
+Method = "POST",
+Headers = { ["Content-Type"] = "multipart/form-data; boundary=" .. bd },
+Body = body,
+})
+local code = ok and type(res) == "table" and tonumber(res.StatusCode or res.status_code or (res.Success and 200)) or 0
+if code >= 200 and code < 300 then
+setStatus("Đã gửi " .. fileName .. " về Discord")
+return
+end
+if try == 2 or code ~= 429 then
+local why = code == 404 and "webhook đã bị xóa, dán link mới" or ("mã lỗi " .. code)
+setStatus("Gửi Discord chưa được: " .. why)
+addLog("Gửi Discord chưa được (" .. fileName .. "): " .. why)
+return
+end
+task.wait(5) -- 429: gửi dồn quá nhanh, chờ rồi thử lại
+end
+end)
+return true
+end
+function ui.sendLog(message)
+return ui.sendHook("log_" .. player.Name .. ".txt", table.concat(logEntries, "\n"), message or "Log")
+end
+ui.btnSendLog.MouseButton1Click:Connect(function()
+if not url then
+setStatus("Chưa có webhook: dán link vào ô bên cạnh trước")
+return
+end
+setStatus("Đang gửi log về Discord...")
+ui.sendLog("Log gửi tay")
+end)
+end
+setupWebhook()
 ui.btnClearLog.MouseButton1Click:Connect(function()
 logEntries = {}
 logLbl.Text = "Đã xóa log."
@@ -5391,9 +5502,25 @@ addLog("=== DUMP NÚT: " .. #lines .. " nút đang hiện ===")
 for i = 1, math.min(#lines, 40) do
 addLog(lines[i])
 end
-if type(setclipboard) == "function" then
+if ui.hasHook() then
+local all = { "PlaceId=" .. tostring(game.PlaceId) .. " | nút: " .. #lines }
+for _, l in ipairs(lines) do table.insert(all, "BTN " .. l) end
+for _, t in ipairs(playerGui:GetDescendants()) do
+if t:IsA("TextLabel") and t.Text ~= "" and isGuiVisible(t) then
+local parts, cur = {}, t
+while cur and cur ~= playerGui do
+table.insert(parts, 1, cur.Name)
+cur = cur.Parent
+end
+table.insert(all, string.format("LBL [%d,%d] txt='%s' path=%s", math.floor(t.AbsolutePosition.X), math.floor(t.AbsolutePosition.Y),
+string.sub(stripRichText(t.Text), 1, 60), table.concat(parts, "/")))
+end
+end
+setStatus("Đang gửi dump về Discord...")
+ui.sendHook("dump_" .. os.date("%H%M%S") .. ".txt", table.concat(all, "\n"), "Dump " .. #lines .. " nút")
+elseif type(setclipboard) == "function" then
 pcall(setclipboard, table.concat(lines, "\n"))
-setStatus("Đã copy " .. #lines .. " nút vào clipboard!")
+setStatus("Đã copy " .. #lines .. " nút vào clipboard! (dán webhook để gửi thẳng về Discord)")
 else
 setStatus("Dump " .. #lines .. " nút (xem tab LOG)")
 end
@@ -5507,7 +5634,7 @@ rollCount = 0
 switchCount = 0
 ui.btnToggleRun.Text = "DỪNG QUAY"
 ui.btnToggleRun.BackgroundColor3 = Color3.fromRGB(185, 28, 28)
-addLog("Bắt đầu chạy v6.23 | Min %: " .. cfg.minPercent .. "%")
+addLog("Bắt đầu chạy v6.24 | Min %: " .. cfg.minPercent .. "%")
 task.spawn(function()
 local rollStall = 0
 local convertStall = 0
@@ -5750,7 +5877,7 @@ ui.btnToggleRun.MouseButton1Click:Connect(function() ui.toggleRun() end)
 refreshTargetBtns()
 refreshAutoFilterBtn()
 refreshSavedBtns()
-addLog("Đã tải v6.23")
+addLog("Đã tải v6.24")
 local function setupAuto()
 PathMode.auto = true
 local st = ui.autoSt
@@ -6087,6 +6214,7 @@ if not rollAll(alive) then
 if alive() then setOn(false, "AUTO tắt vì bạn dừng quay tay") end
 return
 end
+ui.sendLog("AUTO quay stat xong: " .. rollCount .. " lượt quay | " .. tostring(PathMode.rollReason or ""))
 st.nextAt = os.time() + st.hours * 3600
 st.rejoin = 0
 save()
@@ -6112,6 +6240,7 @@ fails = 0
 else
 fails = fails + 1
 addLog("AUTO: " .. KINDS[kind] .. " chưa được (" .. (err or "bấm hết nút nhưng chưa chuyển map") .. ") lần " .. fails)
+if fails == 3 then ui.sendLog("AUTO bị kẹt: " .. KINDS[kind] .. " lỗi 3 lần (" .. (err or "chưa chuyển map") .. ")") end
 if kind == "exit" and count("again") > 0 and ready(st.recs.again[1]) then replay("again", alive) end
 local waitS = math.min(15 * fails, 300)
 info("AUTO: lỗi " .. KINDS[kind] .. ", thử lại sau " .. waitS .. "s")
@@ -6187,8 +6316,10 @@ end)
 end
 ui.btnCopyRec.MouseButton1Click:Connect(function()
 if type(setclipboard) ~= "function" then info("Executor không có setclipboard") return end
-setclipboard(ui.autoJson({ lobby = st.lobby, farm = st.farm, recs = st.recs }))
+local js = ui.autoJson({ lobby = st.lobby, farm = st.farm, recs = st.recs })
+setclipboard(js)
 info("Đã copy đường đi vào clipboard")
+ui.sendHook("duong_di.txt", js, "Đường đi AUTO")
 end)
 refresh()
 if st.on then
@@ -6202,7 +6333,7 @@ setupAuto()
 end, function(e) return tostring(e) .. "\n" .. tostring(debug.traceback()) end)
 if not __ok then
 pcall(function()
-local msg = "LOI v6.23:\n" .. tostring(__err)
+local msg = "LOI v6.24:\n" .. tostring(__err)
 warn(msg)
 print(msg)
 if type(setclipboard) == "function" then pcall(setclipboard, msg) end
