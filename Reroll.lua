@@ -14,7 +14,7 @@ l.Position = UDim2.new(0, 60, 0, 40)
 l.BackgroundColor3 = Color3.fromRGB(21, 128, 61)
 l.TextColor3 = Color3.new(1, 1, 1)
 l.TextSize = 13
-l.Text = "v6.24 dang nap..."
+l.Text = "v6.25 dang nap..."
 l.Parent = g
 task.delay(5, function() pcall(function() g:Destroy() end) end)
 end)
@@ -4389,7 +4389,7 @@ ui.btnMin = makeBtn(ui.topBar, "_", Color3.fromRGB(51, 65, 85), UDim2.new(0, 30,
 ui.btnClose = makeBtn(ui.topBar, "X", Color3.fromRGB(185, 28, 28), UDim2.new(0, 30, 0, 26), UDim2.new(1, -30, 0, 2))
 end
 statusLbl = Instance.new("TextLabel")
-statusLbl.Text = "v6.24 sẵn sàng"
+statusLbl.Text = "v6.25 sẵn sàng"
 statusLbl.Size = UDim2.new(1, -14, 0, 32)
 statusLbl.Position = UDim2.new(0, 7, 0, 38)
 statusLbl.BackgroundColor3 = Color3.fromRGB(30, 41, 59)
@@ -5473,10 +5473,22 @@ if shown >= 35 then break end
 end
 setStatus("Đã quét " .. #items .. " mục (xem tab LOG).")
 end)
+function ui.seen(o)
+if isGuiVisible(o) then return true end
+if not (o and o.Parent and o:IsA("GuiObject") and o.Visible) then return false end
+local sg = o:FindFirstAncestorOfClass("ScreenGui")
+if not sg or sg.IgnoreGuiInset then return false end
+local pos, sz = o.AbsolutePosition, o.AbsoluteSize
+local inset = GuiService:GetGuiInset()
+local cam = workspace.CurrentCamera
+local vpX = cam and cam.ViewportSize.X or 1280
+return sz.X >= 2 and sz.Y >= 2 and pos.Y <= 2 and pos.Y + sz.Y + inset.Y > 2 and pos.Y + inset.Y >= -2
+and pos.X + sz.X > 2 and pos.X < vpX - 2 and isHierarchyVisible(o)
+end
 ui.btnDumpBtns.MouseButton1Click:Connect(function()
 local lines = {}
 for _, b in ipairs(playerGui:GetDescendants()) do
-if b:IsA("GuiButton") and isGuiVisible(b) then
+if b:IsA("GuiButton") and ui.seen(b) then
 local parts, cur = {}, b
 while cur and cur ~= playerGui do
 table.insert(parts, 1, cur.Name)
@@ -5506,14 +5518,14 @@ if ui.hasHook() then
 local all = { "PlaceId=" .. tostring(game.PlaceId) .. " | nút: " .. #lines }
 for _, l in ipairs(lines) do table.insert(all, "BTN " .. l) end
 for _, t in ipairs(playerGui:GetDescendants()) do
-if t:IsA("TextLabel") and t.Text ~= "" and isGuiVisible(t) then
+if t:IsA("TextLabel") and t.Text ~= "" and ui.seen(t) then
 local parts, cur = {}, t
 while cur and cur ~= playerGui do
 table.insert(parts, 1, cur.Name)
 cur = cur.Parent
 end
 table.insert(all, string.format("LBL [%d,%d] txt='%s' path=%s", math.floor(t.AbsolutePosition.X), math.floor(t.AbsolutePosition.Y),
-string.sub(stripRichText(t.Text), 1, 60), table.concat(parts, "/")))
+string.sub(stripRichText(t.Text), 1, 200), table.concat(parts, "/")))
 end
 end
 setStatus("Đang gửi dump về Discord...")
@@ -5634,7 +5646,7 @@ rollCount = 0
 switchCount = 0
 ui.btnToggleRun.Text = "DỪNG QUAY"
 ui.btnToggleRun.BackgroundColor3 = Color3.fromRGB(185, 28, 28)
-addLog("Bắt đầu chạy v6.24 | Min %: " .. cfg.minPercent .. "%")
+addLog("Bắt đầu chạy v6.25 | Min %: " .. cfg.minPercent .. "%")
 task.spawn(function()
 local rollStall = 0
 local convertStall = 0
@@ -5877,7 +5889,7 @@ ui.btnToggleRun.MouseButton1Click:Connect(function() ui.toggleRun() end)
 refreshTargetBtns()
 refreshAutoFilterBtn()
 refreshSavedBtns()
-addLog("Đã tải v6.24")
+addLog("Đã tải v6.25")
 local function setupAuto()
 PathMode.auto = true
 local st = ui.autoSt
@@ -6056,7 +6068,7 @@ local best, bs = nil, 1e9
 for _, c in ipairs(ok) do
 local same = btnText(c.o) == step.t
 if same or #ok == 1 then
-local sc = c.s + (same and 0 or 10) + (isGuiVisible(c.o) and 0 or 3)
+local sc = c.s + (same and 0 or 10) + (ui.seen(c.o) and 0 or 3)
 if sc < bs then best, bs = c.o, sc end
 end
 end
@@ -6066,10 +6078,10 @@ local function ready(step)
 local b = resolve(step)
 if not b then return nil end
 if step.pp then return b end
-if not isGuiVisible(b) then
+if not ui.seen(b) then
 local sf = PathMode.findScroll(b)
-if sf and isGuiVisible(sf) then ensureVisibleInScroll(sf, b) end
-return isGuiVisible(b) and b or nil
+if sf and ui.seen(sf) then ensureVisibleInScroll(sf, b) end
+return ui.seen(b) and b or nil
 end
 return b
 end
@@ -6082,8 +6094,71 @@ pcall(function() r.CFrame = CFrame.new(pos[1], pos[2] + 1, pos[3]) end)
 task.wait(1)
 end
 end
+local function lobbyPrompt()
+local nc = playerGui:FindFirstChild("NotificationCenter")
+local list = nc and nc:FindFirstChild("Prompts")
+if not list then return nil end
+for _, pr in ipairs(list:GetChildren()) do
+local yes, title = nil, nil
+for _, d in ipairs(pr:GetDescendants()) do
+if d.Name == "Yes" and d:IsA("GuiButton") and isGuiVisible(d) then yes = d end
+if d.Name == "Title" and d:IsA("TextLabel") then title = cleanLower(d.Text) end
+end
+if yes and title and (string.find(title, "lobby", 1, true) or string.find(title, "sảnh", 1, true)) then return yes end
+end
+return nil
+end
+local function lobbyOpeners()
+local out = {}
+for _, d in ipairs(playerGui:GetDescendants()) do
+if d:IsA("GuiButton") and ui.seen(d) and not isOwnBotGui(d) then
+local sc, cur = nil, d
+while cur and cur ~= playerGui do
+local n = string.lower(cur.Name)
+if n == "notificationcenter" then sc = nil break end
+if string.find(n, "lobby", 1, true) then sc = 0 end
+cur = cur.Parent
+end
+local t = btnText(d)
+if (not sc) and #t < 30 and string.find(t, "lobby", 1, true) and not d:FindFirstAncestor("NotificationCenter") then sc = 1 end
+if sc then table.insert(out, { o = d, s = sc }) end
+end
+end
+table.sort(out, function(x, y) return x.s < y.s end)
+return out
+end
+local function builtinExit(alive)
+local yes = lobbyPrompt()
+if not yes then
+for _, c in ipairs(lobbyOpeners()) do
+if not alive() then return false, "đã dừng" end
+info("AUTO: mở bảng về lobby")
+fireButtonNoTouch(c.o)
+yes = waitUntil(lobbyPrompt, 2.5, 0.2)
+if yes then
+st.exitOk = true
+break
+end
+end
+end
+if not yes then return false, "không thấy nút mở bảng về lobby" end
+if not alive() then return false, "đã dừng" end
+addLog("AUTO: bấm Teleport về lobby")
+local function gone() return lobbyPrompt() == nil end
+if not Touch.tapButton(yes, "Về lobby", gone, true) then
+fireButtonNoTouch(yes)
+if not waitUntil(gone, 2, 0.2) then return false, "bấm Teleport nhưng bảng chưa đóng" end
+end
+return true
+end
 local function replay(kind, alive)
 local steps = st.recs[kind]
+if kind == "exit" then
+local okX, errX = builtinExit(alive)
+if okX or not alive() then return okX, errX end
+if not steps or #steps == 0 then return false, errX end
+addLog("AUTO: " .. tostring(errX) .. " -> dùng đường đã ghi")
+end
 if not steps or #steps == 0 then return false, "chưa ghi " .. KINDS[kind] end
 local canMove = kind == "inf"
 if canMove then moveTo(steps[1].pos) end
@@ -6111,7 +6186,7 @@ task.wait(math.clamp(step.gap or 1, 0.6, 2.5))
 b = ready(step) or b
 local function moved()
 if step.pp then return nextStep ~= nil and ready(nextStep) ~= nil end
-if (not b.Parent) or (not isGuiVisible(b)) then return true end
+if (not b.Parent) or (not ui.seen(b)) then return true end
 return nextStep ~= nil and ready(nextStep) ~= nil
 end
 local pre = moved()
@@ -6122,8 +6197,10 @@ pcall(function() b:InputHoldEnd() end)
 if nextStep and not waitUntil(moved, 4, 0.25) and type(fireproximityprompt) == "function" then
 pcall(fireproximityprompt, b)
 end
-else
+elseif isGuiVisible(b) then
 Touch.tapButton(b, "AUTO", function() return true end, true)
+else
+fireButtonNoTouch(b)
 end
 if nextStep and not step.pp and not pre and not waitUntil(moved, 5, 0.25) then
 if not Touch.tapButton(b, "AUTO", moved, true) then
@@ -6270,8 +6347,12 @@ return
 end
 if recording then stopRec() end
 if not canPersist() then return end
-if count("inf") == 0 or count("exit") == 0 then
-info("Cần GHI đủ 2 đường: LOBBY → INFINITY và TRẬN → LOBBY")
+if count("inf") == 0 then
+info("Cần GHI đường LOBBY → INFINITY trước")
+return
+end
+if count("exit") == 0 and not st.exitOk and #lobbyOpeners() == 0 and not lobbyPrompt() then
+info("Cần GHI đường TRẬN → LOBBY, hoặc bấm BẬT AUTO khi đang ở trong trận")
 return
 end
 if isTransferRunning then stopTransfer("Dừng chuyển stat để chạy AUTO") end
@@ -6333,7 +6414,7 @@ setupAuto()
 end, function(e) return tostring(e) .. "\n" .. tostring(debug.traceback()) end)
 if not __ok then
 pcall(function()
-local msg = "LOI v6.24:\n" .. tostring(__err)
+local msg = "LOI v6.25:\n" .. tostring(__err)
 warn(msg)
 print(msg)
 if type(setclipboard) == "function" then pcall(setclipboard, msg) end
