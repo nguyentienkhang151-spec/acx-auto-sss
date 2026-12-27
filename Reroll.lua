@@ -14,7 +14,7 @@ l.Position = UDim2.new(0, 60, 0, 40)
 l.BackgroundColor3 = Color3.fromRGB(21, 128, 61)
 l.TextColor3 = Color3.new(1, 1, 1)
 l.TextSize = 13
-l.Text = "v6.32 dang nap..."
+l.Text = "v6.33 dang nap..."
 l.Parent = g
 task.delay(5, function() pcall(function() g:Destroy() end) end)
 end)
@@ -66,6 +66,7 @@ maxStall = 3,
 autoSwitch = true,
 autoFilter = true,
 autoTeleport = true,
+touchSlot = true, -- khi noTouch: vẫn chạm thật riêng thẻ unit/token (slot) và nút Select
 noTouch = true, -- true: không chạm màn hình, chỉ bấm ngầm bằng signal
 touchForSelect = true,
 touchForConvert = true, -- Dùng Touch riêng cho nút Convert (tab CHẠY)
@@ -148,7 +149,7 @@ local ui = {}
 do
 local http = game:GetService("HttpService")
 local file = "ACX_auto_" .. tostring(player.UserId) .. ".json"
-local KEEP = { "minPercent", "rollDelay", "confirmDelay", "switchDelay", "filterDelay", "targetDmg", "targetSpa", "targetRng", "autoTeleport", "noTouch", "requireTradeable", "transferMaxCycles" }
+local KEEP = { "minPercent", "rollDelay", "confirmDelay", "switchDelay", "filterDelay", "targetDmg", "targetSpa", "targetRng", "autoTeleport", "noTouch", "touchSlot", "requireTradeable", "transferMaxCycles" }
 ui.autoSt = {}
 if type(readfile) == "function" then
 local ok, data = pcall(function() return http:JSONDecode(readfile(file)) end)
@@ -1529,6 +1530,45 @@ local CONVERT_TOUCH_MODES = {
 { mode = "TOUCH", alt = true },
 { mode = "MOUSE", alt = true },
 }
+function Touch.covered(btn)
+local c = btn.AbsolutePosition + btn.AbsoluteSize / 2
+local own = btn:FindFirstAncestorOfClass("ScreenGui")
+for _, sg in ipairs(playerGui:GetChildren()) do
+if sg:IsA("ScreenGui") and sg.Enabled and sg ~= own and sg.Name ~= "_LobbyLeaderboards" and sg.Name ~= "TouchGui" then
+for _, d in ipairs(sg:GetDescendants()) do
+if d:IsA("GuiButton") and isGuiVisible(d) then
+local p, z = d.AbsolutePosition, d.AbsoluteSize
+if c.X >= p.X and c.X <= p.X + z.X and c.Y >= p.Y and c.Y <= p.Y + z.Y then
+local l = d:IsA("TextButton") and d or nil
+local t = l and cleanLower(l.Text) or ""
+if t == "" then
+local tl = d:FindFirstChildWhichIsA("TextLabel", true)
+t = tl and cleanLower(tl.Text) or ""
+end
+if t == "join" or t == "decline" or t == "accept" or t == "tham gia" or t == "từ chối" then return true end
+end
+end
+end
+end
+end
+return false
+end
+function Touch.real(btn)
+if not cfg.noTouch then return true end
+if not cfg.touchSlot then return false end
+if Touch.covered(btn) then
+addLog("Có bảng lời mời che nút -> bấm ngầm thay vì chạm")
+return false
+end
+return true
+end
+function Touch.with(fn)
+Touch.allow = true
+local ok, a, b = pcall(fn)
+Touch.allow = false
+if not ok then return false, tostring(a) end
+return a, b
+end
 function Touch.signalTap(btn, label, verifyFn)
 if not btn or not btn.Parent then return false, "nút nil" end
 local function done()
@@ -1567,7 +1607,7 @@ end
 return false, last
 end
 function Touch.getVim()
-if cfg.noTouch then return Touch.vim or true end
+if cfg.noTouch and not Touch.allow then return Touch.vim or true end
 if Touch.vim then return Touch.vim end
 local ok, svc = pcall(function()
 return game:GetService("VirtualInputManager")
@@ -1632,7 +1672,7 @@ end
 return primary, alt, ignoreInset, inset
 end
 function Touch.tapAt(x, y, mode, isAlt)
-if cfg.noTouch then return false, "đã tắt chạm" end
+if cfg.noTouch and not Touch.allow then return false, "đã tắt chạm" end
 local vim = Touch.getVim()
 if not vim then
 return false, "thiếu VirtualInputManager"
@@ -1699,7 +1739,10 @@ if (not selCands) or #selCands == 0 then
 return false, "không tìm thấy nút Select"
 end
 local target = selCands[1]
-if cfg.noTouch then
+if cfg.noTouch and not Touch.allow and Touch.real(target) then
+return Touch.with(function() return Touch.tapSelect(selCands, isClosedOverride) end)
+end
+if cfg.noTouch and not Touch.allow then
 return Touch.signalTap(target, "Select", function(b)
 if isClosedOverride then return isClosedOverride(b) end
 if (not b.Parent) or (not isHierarchyVisible(b)) then return true end
@@ -1722,7 +1765,9 @@ local tries = {}
 if Touch.detected then
 table.insert(tries, Touch.detected)
 end
-for _, entry in ipairs(SLOT_TOUCH_MODES) do
+local modes = SLOT_TOUCH_MODES
+if ignoreInset and alt then modes = { { mode = "TOUCH", alt = true }, { mode = "MOUSE", alt = true } } end
+for _, entry in ipairs(modes) do
 if (not entry.alt) or alt then
 local dup = false
 for _, t in ipairs(tries) do
@@ -1769,12 +1814,15 @@ function Touch.tapSlot(slotObj)
 if not slotObj or not slotObj.Parent then
 return false, "slot nil"
 end
-if cfg.noTouch then return clickSlotNoTouch(slotObj) end
-local primary, alt = Touch.getCoords(slotObj)
+if cfg.noTouch and not Touch.allow then
+if not Touch.real(slotObj) then return clickSlotNoTouch(slotObj) end
+return Touch.with(function() return Touch.tapSlot(slotObj) end)
+end
+local primary, alt, ignoreInset = Touch.getCoords(slotObj)
 if not primary then
 return false, "không lấy được tọa độ Slot"
 end
-local pick = Touch.detected or SLOT_TOUCH_MODES[Touch.slotTryIdx] or SLOT_TOUCH_MODES[1]
+local pick = Touch.detected or (ignoreInset and alt and { mode = "TOUCH", alt = true }) or SLOT_TOUCH_MODES[Touch.slotTryIdx] or SLOT_TOUCH_MODES[1]
 local useAlt = pick.alt and (alt ~= nil)
 local pt = useAlt and alt or primary
 local ok, info = Touch.tapAt(pt.X, pt.Y, pick.mode, useAlt)
@@ -1787,7 +1835,12 @@ function Touch.tapButton(btn, label, verifyFn, preferTouch)
 if not btn or not btn.Parent then
 return false, "nút nil"
 end
-if cfg.noTouch then return Touch.signalTap(btn, label, verifyFn) end
+if cfg.noTouch and not Touch.allow then
+if (label == "card" or label == "Select" or label == "Use") and Touch.real(btn) then
+return Touch.with(function() return Touch.tapButton(btn, label, verifyFn, preferTouch) end)
+end
+return Touch.signalTap(btn, label, verifyFn)
+end
 if not Touch.getVim() then
 return false, "thiếu VirtualInputManager"
 end
@@ -4451,7 +4504,7 @@ ui.btnMin = makeBtn(ui.topBar, "_", Color3.fromRGB(51, 65, 85), UDim2.new(0, 30,
 ui.btnClose = makeBtn(ui.topBar, "X", Color3.fromRGB(185, 28, 28), UDim2.new(0, 30, 0, 26), UDim2.new(1, -30, 0, 2))
 end
 statusLbl = Instance.new("TextLabel")
-statusLbl.Text = "v6.32 sẵn sàng"
+statusLbl.Text = "v6.33 sẵn sàng"
 statusLbl.Size = UDim2.new(1, -14, 0, 32)
 statusLbl.Position = UDim2.new(0, 7, 0, 38)
 statusLbl.BackgroundColor3 = Color3.fromRGB(30, 41, 59)
@@ -4830,27 +4883,36 @@ ui.btnTradeToggle.BackgroundColor3 = cfg.requireTradeable and Color3.fromRGB(15,
 ui.autoSave()
 addLog("Lọc Tradeable: " .. (cfg.requireTradeable and "BẬT" or "TẮT"))
 end)
+local function touchText()
+return cfg.noTouch and (cfg.touchSlot and "CHỈ SLOT + SELECT" or "TẮT HẾT") or "BẬT HẾT"
+end
 local function refreshSavedBtns()
-ui.btnTouchToggle.Text = "Touch: " .. (cfg.noTouch and "TẮT" or "BẬT")
+ui.btnTouchToggle.Text = "Touch: " .. (cfg.noTouch and (cfg.touchSlot and "SLOT" or "TẮT") or "BẬT")
 ui.btnTouchToggle.BackgroundColor3 = cfg.noTouch and Color3.fromRGB(71, 85, 105) or Color3.fromRGB(124, 58, 237)
-ui.btnTouch2.Text = "Chạm màn hình: " .. (cfg.noTouch and "TẮT (chỉ bấm ngầm)" or "BẬT")
+ui.btnTouch2.Text = "Chạm màn hình: " .. touchText()
 ui.btnTouch2.BackgroundColor3 = cfg.noTouch and Color3.fromRGB(71, 85, 105) or Color3.fromRGB(124, 58, 237)
 ui.btnAutoTele.Text = "Tự tele bệ Stat: " .. (cfg.autoTeleport and "BẬT" or "TẮT")
 ui.btnAutoTele.BackgroundColor3 = cfg.autoTeleport and Color3.fromRGB(3, 105, 161) or Color3.fromRGB(71, 85, 105)
 ui.btnTradeToggle.Text = "Tradeable: " .. (cfg.requireTradeable and "BẬT" or "TẮT")
 ui.btnTradeToggle.BackgroundColor3 = cfg.requireTradeable and Color3.fromRGB(15, 118, 110) or Color3.fromRGB(71, 85, 105)
 end
-ui.btnTouch2.MouseButton1Click:Connect(function()
-cfg.noTouch = not cfg.noTouch
+function ui.nextTouch()
+if cfg.noTouch and cfg.touchSlot then
+cfg.touchSlot = false
+elseif cfg.noTouch then
+cfg.noTouch = false
+else
+cfg.noTouch, cfg.touchSlot = true, true
+end
 refreshSavedBtns()
 ui.autoSave()
-addLog(cfg.noTouch and "Chạm màn hình: TẮT (chỉ bấm ngầm)" or "Chạm màn hình: BẬT")
+addLog("Chạm màn hình: " .. touchText())
+end
+ui.btnTouch2.MouseButton1Click:Connect(function()
+ui.nextTouch()
 end)
 ui.btnTouchToggle.MouseButton1Click:Connect(function()
-cfg.noTouch = not cfg.noTouch
-refreshSavedBtns()
-ui.autoSave()
-addLog(cfg.noTouch and "Chạm màn hình: TẮT (chỉ bấm ngầm)" or "Chạm màn hình: BẬT")
+ui.nextTouch()
 end)
 local function refreshTargetBtns()
 ui.btnDmg.Text = "DMG: " .. (cfg.targetDmg and "BẬT" or "TẮT")
@@ -5781,11 +5843,12 @@ isRunning = true
 PathMode.rollId = PathMode.rollId + 1
 local myRoll = PathMode.rollId
 PathMode.badUnits, PathMode.badStreak, PathMode.lastPick = {}, 0, nil
+PathMode.noDirect = (not cfg.noTouch) or cfg.touchSlot
 rollCount = 0
 switchCount = 0
 ui.btnToggleRun.Text = "DỪNG QUAY"
 ui.btnToggleRun.BackgroundColor3 = Color3.fromRGB(185, 28, 28)
-addLog("Bắt đầu chạy v6.32 | Min %: " .. cfg.minPercent .. "%")
+addLog("Bắt đầu chạy v6.33 | Min %: " .. cfg.minPercent .. "%")
 task.spawn(function()
 local rollStall = 0
 local convertStall = 0
@@ -6043,7 +6106,7 @@ ui.btnToggleRun.MouseButton1Click:Connect(function() ui.toggleRun() end)
 refreshTargetBtns()
 refreshAutoFilterBtn()
 refreshSavedBtns()
-addLog("Đã tải v6.32")
+addLog("Đã tải v6.33")
 local function setupAuto()
 local st = ui.autoSt
 st.hours = st.hours or 4
@@ -6519,7 +6582,7 @@ setupAuto()
 end, function(e) return tostring(e) .. "\n" .. tostring(debug.traceback()) end)
 if not __ok then
 pcall(function()
-local msg = "LOI v6.32:\n" .. tostring(__err)
+local msg = "LOI v6.33:\n" .. tostring(__err)
 warn(msg)
 print(msg)
 if type(setclipboard) == "function" then pcall(setclipboard, msg) end
