@@ -14,7 +14,7 @@ l.Position = UDim2.new(0, 60, 0, 40)
 l.BackgroundColor3 = Color3.fromRGB(21, 128, 61)
 l.TextColor3 = Color3.new(1, 1, 1)
 l.TextSize = 13
-l.Text = "v6.31 dang nap..."
+l.Text = "v6.32 dang nap..."
 l.Parent = g
 task.delay(5, function() pcall(function() g:Destroy() end) end)
 end)
@@ -3450,6 +3450,10 @@ if c.AbsoluteSize.Y > 10 then table.insert(out, c) end
 end
 return out, PM.findScroll(frames)
 end
+function PM.ovName()
+local l = G("collection/grid/OverviewHost/UnitOverview/Column/Card/Header/TextLabel")
+return l and isGuiVisible(l) and stripRichText(l.Text) or nil
+end
 function PM.fuseShown() return fuseOpen() end
 local function firstCard(root, pred)
 local cards = {}
@@ -4447,7 +4451,7 @@ ui.btnMin = makeBtn(ui.topBar, "_", Color3.fromRGB(51, 65, 85), UDim2.new(0, 30,
 ui.btnClose = makeBtn(ui.topBar, "X", Color3.fromRGB(185, 28, 28), UDim2.new(0, 30, 0, 26), UDim2.new(1, -30, 0, 2))
 end
 statusLbl = Instance.new("TextLabel")
-statusLbl.Text = "v6.31 sẵn sàng"
+statusLbl.Text = "v6.32 sẵn sàng"
 statusLbl.Size = UDim2.new(1, -14, 0, 32)
 statusLbl.Position = UDim2.new(0, 7, 0, 38)
 statusLbl.BackgroundColor3 = Color3.fromRGB(30, 41, 59)
@@ -5329,8 +5333,10 @@ end
 ensureVisibleInScroll(sf, tbWorth)
 setStatus("Đang điền " .. valStr .. " vào ô Worthiness...")
 addLog("Điền " .. valStr .. " vào ô Worthiness (" .. tbWorth.Name .. ")")
+if stripRichText(tbWorth.Text) ~= valStr then -- đã đúng số thì khỏi gõ (đỡ bật bàn phím)
 fillTextBoxValue(tbWorth, valStr)
 task.wait(0.24)
+end
 local okApply, errApply = clickApplyAndWaitClose(modalRoot)
 if not okApply then
 return false, errApply
@@ -5419,8 +5425,10 @@ if PathMode.lastPick and not PathMode.rollCards() then break end
 return false, "Không còn unit nào ở Slot #1" .. badText()
 end
 setStatus("Đang chọn Slot #1 (" .. ev .. ")...")
-addLog("Chọn Slot #1 (" .. curSlots[1].Name .. ") [lần " .. attempt .. " - " .. ev .. "]")
-if ev == "TOUCH_SLOT" then
+addLog("Chọn Slot #1 (" .. tostring(PathMode.lastPick or curSlots[1].Name) .. ") [lần " .. attempt .. " - " .. ev .. "]")
+if attempt == 1 and not PathMode.noDirect and PathMode.lastPick and PathMode.ovName() == PathMode.lastPick then
+addLog("Unit đã được chọn sẵn -> bấm Select luôn")
+elseif ev == "TOUCH_SLOT" then
 ensureVisibleInScroll(ownerScroll, curSlots[1])
 local okT, infoT = Touch.tapSlot(curSlots[1])
 addLog("Touch Slot #1 (tab CHẠY): " .. tostring(okT) .. " [" .. tostring(infoT) .. "]")
@@ -5449,9 +5457,13 @@ if (not b.Parent) or (not isHierarchyVisible(b)) then return true end
 return hasLoadedUnitOnStatPotential(scanVisibleLabels())
 end)
 if closed then
+if waitUntil(function() return hasLoadedUnitOnStatPotential(scanVisibleLabels()) end, 2.5, 0.2) then
 addLog("Select (tab CHẠY) thành công [" .. tostring(evSel) .. "]")
 waitUnitSettleAfterPick()
 return true, nil
+end
+addLog("Collection đã đóng nhưng màn Stat vẫn trống (No Unit Selected)")
+break
 end
 end
 end
@@ -5464,11 +5476,19 @@ logSlotStructure(slots[1])
 return false, "Đã kích hoạt Slot #1 nhưng chưa vào được bảng chỉ số"
 end
 local function pickFirstSlotInCollection()
-for _ = 1, 8 do
+local triedBoth = {}
+for _ = 1, 16 do
 PathMode.lastPick = nil
 local ok, err = pickSlotOnce()
 if ok or string.find(tostring(err), "Đã kích hoạt", 1, true) ~= 1 then return ok, err end
-if not markBadUnit("chọn rồi nhưng không vào được bảng chỉ số") then return ok, err end
+local n = PathMode.lastPick
+if n and not triedBoth[n] then
+triedBoth[n] = true
+PathMode.noDirect = not PathMode.noDirect
+addLog("Thử lại '" .. n .. "' bằng cách chọn khác")
+elseif not markBadUnit("chọn rồi nhưng không vào được bảng chỉ số") then
+return ok, err
+end
 if PathMode.badStreak >= 4 then
 return false, "4 unit liền chọn rồi mà không vào được bảng chỉ số" .. (cfg.noTouch and " - có thể game không nhận bấm ngầm, thử bật Chạm màn hình" or "")
 end
@@ -5765,7 +5785,7 @@ rollCount = 0
 switchCount = 0
 ui.btnToggleRun.Text = "DỪNG QUAY"
 ui.btnToggleRun.BackgroundColor3 = Color3.fromRGB(185, 28, 28)
-addLog("Bắt đầu chạy v6.31 | Min %: " .. cfg.minPercent .. "%")
+addLog("Bắt đầu chạy v6.32 | Min %: " .. cfg.minPercent .. "%")
 task.spawn(function()
 local rollStall = 0
 local convertStall = 0
@@ -5926,6 +5946,7 @@ addLog("Phát hiện popup cảnh báo bộ lọc -> Đổi sang Slot #1.")
 if not handleSwitch("Popup cảnh báo") then break end
 elseif (not hasLoadedUnitOnStatPotential(items)) and hasNoUnitSelected(items) then
 addLog("Chưa có unit nào được chọn -> Mở chọn Slot #1.")
+if unitActionCount == 0 then markBadUnit("màn Stat không nhận unit") end
 if not handleSwitch("Chưa chọn unit") then break end
 else
 local pct, anchored = getWorthinessPercent(items)
@@ -6022,7 +6043,7 @@ ui.btnToggleRun.MouseButton1Click:Connect(function() ui.toggleRun() end)
 refreshTargetBtns()
 refreshAutoFilterBtn()
 refreshSavedBtns()
-addLog("Đã tải v6.31")
+addLog("Đã tải v6.32")
 local function setupAuto()
 local st = ui.autoSt
 st.hours = st.hours or 4
@@ -6498,7 +6519,7 @@ setupAuto()
 end, function(e) return tostring(e) .. "\n" .. tostring(debug.traceback()) end)
 if not __ok then
 pcall(function()
-local msg = "LOI v6.31:\n" .. tostring(__err)
+local msg = "LOI v6.32:\n" .. tostring(__err)
 warn(msg)
 print(msg)
 if type(setclipboard) == "function" then pcall(setclipboard, msg) end
