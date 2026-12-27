@@ -14,7 +14,7 @@ l.Position = UDim2.new(0, 60, 0, 40)
 l.BackgroundColor3 = Color3.fromRGB(21, 128, 61)
 l.TextColor3 = Color3.new(1, 1, 1)
 l.TextSize = 13
-l.Text = "v6.25 dang nap..."
+l.Text = "v6.28 dang nap..."
 l.Parent = g
 task.delay(5, function() pcall(function() g:Destroy() end) end)
 end)
@@ -4389,7 +4389,7 @@ ui.btnMin = makeBtn(ui.topBar, "_", Color3.fromRGB(51, 65, 85), UDim2.new(0, 30,
 ui.btnClose = makeBtn(ui.topBar, "X", Color3.fromRGB(185, 28, 28), UDim2.new(0, 30, 0, 26), UDim2.new(1, -30, 0, 2))
 end
 statusLbl = Instance.new("TextLabel")
-statusLbl.Text = "v6.25 sẵn sàng"
+statusLbl.Text = "v6.28 sẵn sàng"
 statusLbl.Size = UDim2.new(1, -14, 0, 32)
 statusLbl.Position = UDim2.new(0, 7, 0, 38)
 statusLbl.BackgroundColor3 = Color3.fromRGB(30, 41, 59)
@@ -4505,7 +4505,7 @@ ui.pageAuto.Visible = false
 ui.pageAuto.Parent = contentFrame
 ui.btnAuto = makeBtn(ui.pageAuto, "BẬT AUTO FARM + QUAY STAT", Color3.fromRGB(21, 128, 61), UDim2.new(1, 0, 0, 34), UDim2.new(0, 0, 0, 0))
 ui.lblAuto = Instance.new("TextLabel")
-ui.lblAuto.Text = "Ghi các đường đi bên dưới 1 lần, rồi bật AUTO."
+ui.lblAuto.Text = "Farm Infinity, tới giờ tự về lobby quay stat rồi vào lại."
 ui.lblAuto.Size = UDim2.new(1, 0, 0, 34)
 ui.lblAuto.Position = UDim2.new(0, 0, 0, 38)
 ui.lblAuto.BackgroundTransparency = 1
@@ -4514,16 +4514,13 @@ ui.lblAuto.Font = Enum.Font.Gotham
 ui.lblAuto.TextSize = 11
 ui.lblAuto.TextWrapped = true
 ui.lblAuto.Parent = ui.pageAuto
-ui.recBtns, ui.testBtns = {}, {}
-for i, k in ipairs({ "inf", "exit", "again" }) do
-local y = 76 + (i - 1) * 34
-ui.recBtns[k] = makeBtn(ui.pageAuto, "", Color3.fromRGB(71, 85, 105), UDim2.new(0.76, 0, 0, 30), UDim2.new(0, 0, 0, y))
-ui.recBtns[k].TextSize = 10
-ui.testBtns[k] = makeBtn(ui.pageAuto, "THỬ", Color3.fromRGB(37, 99, 235), UDim2.new(0.22, 0, 0, 30), UDim2.new(0.78, 0, 0, y))
-end
-ui.btnRollNow = makeBtn(ui.pageAuto, "QUAY NGAY", Color3.fromRGB(217, 119, 6), UDim2.new(0.49, 0, 0, 30), UDim2.new(0, 0, 0, 180))
-ui.btnCopyRec = makeBtn(ui.pageAuto, "COPY ĐƯỜNG ĐI", Color3.fromRGB(29, 78, 216), UDim2.new(0.49, 0, 0, 30), UDim2.new(0.51, 0, 0, 180))
-ui.btnCopyRec.TextSize = 10
+ui.btnWorld = makeBtn(ui.pageAuto, "", Color3.fromRGB(67, 56, 202), UDim2.new(1, 0, 0, 30), UDim2.new(0, 0, 0, 76))
+ui.btnWorld.TextSize = 11
+ui.btnRollNow = makeBtn(ui.pageAuto, "QUAY NGAY", Color3.fromRGB(217, 119, 6), UDim2.new(1, 0, 0, 30), UDim2.new(0, 0, 0, 110))
+ui.btnTestInf = makeBtn(ui.pageAuto, "THỬ VÀO INFINITY", Color3.fromRGB(37, 99, 235), UDim2.new(0.49, 0, 0, 30), UDim2.new(0, 0, 0, 144))
+ui.btnTestLobby = makeBtn(ui.pageAuto, "THỬ VỀ LOBBY", Color3.fromRGB(37, 99, 235), UDim2.new(0.49, 0, 0, 30), UDim2.new(0.51, 0, 0, 144))
+ui.btnTestInf.TextSize = 11
+ui.btnTestLobby.TextSize = 11
 ui.pageCfg = Instance.new("ScrollingFrame")
 ui.pageCfg.Size = UDim2.new(1, 0, 1, 0)
 ui.pageCfg.CanvasSize = UDim2.new(0, 0, 0, 262)
@@ -5477,7 +5474,7 @@ function ui.seen(o)
 if isGuiVisible(o) then return true end
 if not (o and o.Parent and o:IsA("GuiObject") and o.Visible) then return false end
 local sg = o:FindFirstAncestorOfClass("ScreenGui")
-if not sg or sg.IgnoreGuiInset then return false end
+if not sg then return false end
 local pos, sz = o.AbsolutePosition, o.AbsoluteSize
 local inset = GuiService:GetGuiInset()
 local cam = workspace.CurrentCamera
@@ -5646,7 +5643,7 @@ rollCount = 0
 switchCount = 0
 ui.btnToggleRun.Text = "DỪNG QUAY"
 ui.btnToggleRun.BackgroundColor3 = Color3.fromRGB(185, 28, 28)
-addLog("Bắt đầu chạy v6.25 | Min %: " .. cfg.minPercent .. "%")
+addLog("Bắt đầu chạy v6.28 | Min %: " .. cfg.minPercent .. "%")
 task.spawn(function()
 local rollStall = 0
 local convertStall = 0
@@ -5889,31 +5886,27 @@ ui.btnToggleRun.MouseButton1Click:Connect(function() ui.toggleRun() end)
 refreshTargetBtns()
 refreshAutoFilterBtn()
 refreshSavedBtns()
-addLog("Đã tải v6.25")
+addLog("Đã tải v6.28")
 local function setupAuto()
-PathMode.auto = true
 local st = ui.autoSt
-if not (st.recs and st.recs.inf) and type(readfile) == "function" then
-pcall(function()
-local r = game:GetService("HttpService"):JSONDecode(readfile("ACX_routes.json"))
-if type(r) == "table" and type(r.recs) == "table" then
-st.recs, st.lobby, st.farm = r.recs, r.lobby, r.farm
-addLog("Dùng đường đi đã ghi từ acc khác")
-end
-end)
-end
-st.recs = st.recs or {}
-st.recs.trf = nil
 st.hours = st.hours or 4
-local KINDS = { inf = "LOBBY → INFINITY", exit = "TRẬN → LOBBY", again = "THUA → CHƠI LẠI" }
-local recording, recConns, recLast = nil, {}, 0
+st.world = st.world or "namek"
+st.recs = nil -- bản cũ dùng đường đi ghi tay, giờ không cần nữa
+local LOBBY_PLACE = 107573139811370
+local WORLDS = {
+{ "namek", "Planet Namak" }, { "marineford", "Marine's Ford" }, { "karakura", "Karakura Town" }, { "Shibuya", "Shibuya" },
+{ "Entertainment_district", "Demon District" }, { "DemonCity", "Devil City" }, { "SoulSociety", "Soul Society" }, { "RuinedWestCity", "West City (Ruined)" },
+}
 local loopId = 0
-local replaying = false
+local testing = false
+local homePos = nil -- chỗ đứng lúc mới vào lobby
 local function save() return ui.autoSave() end
-local function saveShared()
-pcall(function() writefile("ACX_routes.json", ui.autoJson({ recs = st.recs, lobby = st.lobby, farm = st.farm })) end)
+local function worldName()
+for _, w in ipairs(WORLDS) do
+if w[1] == st.world then return w[2] end
 end
-local function count(k) return st.recs[k] and #st.recs[k] or 0 end
+return st.world
+end
 local function fmtLeft()
 local s = math.max(0, (st.nextAt or os.time()) - os.time())
 return string.format("%dh%02dm", math.floor(s / 3600), math.floor(s % 3600 / 60))
@@ -5921,20 +5914,13 @@ end
 local function refresh()
 ui.btnAuto.Text = st.on and "TẮT AUTO" or "BẬT AUTO FARM + QUAY STAT"
 ui.btnAuto.BackgroundColor3 = st.on and Color3.fromRGB(185, 28, 28) or Color3.fromRGB(21, 128, 61)
-for k, b in pairs(ui.recBtns) do
-if recording == k then
-b.Text = "■ XONG (" .. count(k) .. " nút)"
-b.BackgroundColor3 = Color3.fromRGB(185, 28, 28)
-else
-b.Text = "● GHI: " .. KINDS[k] .. (count(k) > 0 and (" ✓" .. count(k)) or "")
-b.BackgroundColor3 = count(k) > 0 and Color3.fromRGB(4, 120, 87) or Color3.fromRGB(71, 85, 105)
-end
-end
+ui.btnWorld.Text = "Map Infinity: " .. worldName() .. " (bấm để đổi)"
 end
 local function info(msg)
 ui.lblAuto.Text = msg
 setStatus(msg)
 end
+local function inLobby() return game.PlaceId == LOBBY_PLACE end
 local queued = false
 local function ensureQueue()
 if queued then return true end
@@ -5944,159 +5930,141 @@ local ok = pcall(q, 'repeat task.wait(1) until game:IsLoaded() and game:GetServi
 queued = ok
 return ok
 end
-local prompts = {}
-local PPS = game:GetService("ProximityPromptService")
-local function ppKey(pr) return tostring(pr.ActionText) .. "|" .. tostring(pr.ObjectText) end
-pcall(function()
-table.insert(cleanupConns, PPS.PromptShown:Connect(function(pr) prompts[pr] = true end))
-table.insert(cleanupConns, PPS.PromptHidden:Connect(function(pr) prompts[pr] = nil end))
-end)
-local function btnText(b)
-local out = {}
-if b:IsA("TextButton") and b.Text ~= "" then table.insert(out, b.Text) end
-for _, d in ipairs(b:GetDescendants()) do
-if #out >= 3 then break end
-if d:IsA("TextLabel") and d.Visible and d.Text ~= "" then table.insert(out, d.Text) end
+local function at(path)
+local cur = playerGui
+for seg in string.gmatch(path, "[^/]+") do
+cur = cur:FindFirstChild(seg)
+if not cur then return nil end
 end
-return (string.gsub(cleanLower(table.concat(out, " ")), "[%d%p%s]+", " "))
+return cur
 end
-local function pathOf(b)
-local path, cur = {}, b
-while cur and cur ~= playerGui do
-local idx = 1
-for _, c in ipairs(cur.Parent:GetChildren()) do
-if c == cur then break end
-if c.Name == cur.Name then idx = idx + 1 end
+local function vis(path)
+local o = at(path)
+return o and isGuiVisible(o) and o or nil
 end
-table.insert(path, 1, { n = cur.Name, i = idx })
-cur = cur.Parent
+local function txt(path)
+local o = at(path)
+return o and (o:IsA("TextLabel") or o:IsA("TextButton")) and cleanLower(o.Text) or ""
 end
-return path
+local function scrollTo(b)
+local sf = PathMode.findScroll(b)
+if sf and isGuiVisible(sf) then ensureVisibleInScroll(sf, b) end
+end
+local function hit(b, label, done, t)
+scrollTo(b)
+if done() then return true end
+if isGuiVisible(b) then
+Touch.tapButton(b, label, function() return true end, true)
+if waitUntil(done, t or 2.5, 0.2) then return true end
+end
+fireButtonNoTouch(b)
+if waitUntil(done, t or 2.5, 0.2) then return true end
+if isGuiVisible(b) then Touch.tapButton(b, label, done, true) end
+return done() and true or false
 end
 local function rootPart()
 local ch = player.Character
 return ch and ch:FindFirstChild("HumanoidRootPart")
 end
-local function stopRec()
-for _, c in ipairs(recConns) do pcall(function() c:Disconnect() end) end
-recConns = {}
-if recording then addLog("Ghi xong " .. KINDS[recording] .. ": " .. count(recording) .. " nút") end
-recording = nil
-save()
-saveShared()
-refresh()
+local HUB = "PlayHub/Panel/"
+local PICK = "PlayHub/StagePicker/Window/"
+local ROOM = "PlayHub/Panel/Lobby/Window/Inner/"
+local function rightStage(s)
+return string.find(s, "infinite", 1, true) ~= nil and string.find(s, cleanLower(worldName()), 1, true) ~= nil
 end
-local function startRec(kind)
-stopRec()
-recording = kind
-st.recs[kind] = {}
-if kind == "inf" then st.lobby = game.PlaceId else st.farm = game.PlaceId end
-recLast = os.clock()
-ensureQueue()
-local function hook(b)
-if not b:IsA("GuiButton") or isOwnBotGui(b) then return end
-local top = b:FindFirstAncestorOfClass("ScreenGui")
-if top and top.Name == "TouchGui" then return end
-table.insert(recConns, b.Activated:Connect(function()
-if recording ~= kind then return end
-local r = rootPart()
-local step = { p = pathOf(b), t = btnText(b), gap = math.floor((os.clock() - recLast) * 10) / 10 }
-if r then step.pos = { r.Position.X, r.Position.Y, r.Position.Z } end
-recLast = os.clock()
-table.insert(st.recs[kind], step)
-save() -- lưu ngay: nút cuối thường làm chuyển map
-saveShared()
-addLog("Ghi nút #" .. #st.recs[kind] .. ": " .. b.Name .. " '" .. step.t .. "'")
-refresh()
-end))
+local function startBtn() return vis(ROOM .. "ButtonsRow/Buttons/Start/Button") end
+local function pickerOpen() return vis(PICK .. "Select/Select/Button") end
+local function infiniteAct()
+local acts = at(PICK .. "Acts")
+if not acts then return nil end
+for _, a in ipairs(acts:GetChildren()) do
+if a:IsA("GuiButton") and a.Visible and string.find(string.lower(a.Name), "infinite", 1, true)
+and (string.find(string.lower(a.Name), string.lower(st.world), 1, true) or txt(PICK .. "Acts/" .. a.Name .. "/Label") == "infinite") then
+return a
 end
-for _, d in ipairs(playerGui:GetDescendants()) do hook(d) end
-pcall(function()
-table.insert(recConns, PPS.PromptTriggered:Connect(function(pr)
-if recording ~= kind then return end
-local r = rootPart()
-local step = { pp = ppKey(pr), t = pr.ActionText, gap = math.floor((os.clock() - recLast) * 10) / 10 }
-if r then step.pos = { r.Position.X, r.Position.Y, r.Position.Z } end
-recLast = os.clock()
-table.insert(st.recs[kind], step)
-save()
-saveShared()
-addLog("Ghi nút E #" .. #st.recs[kind] .. ": " .. step.pp)
-refresh()
-end))
-end)
-table.insert(recConns, playerGui.DescendantAdded:Connect(function(d) task.defer(hook, d) end))
-save()
-refresh()
-info("Đang ghi " .. KINDS[kind] .. ": bấm từng nút trong game như bình thường")
-end
-local function resolve(step)
-if step.pp then
-for pr in pairs(prompts) do
-if pr.Parent and pr.Enabled ~= false and ppKey(pr) == step.pp then return pr end
 end
 return nil
 end
-local cands = { { o = playerGui, s = 0 } }
-for _, seg in ipairs(step.p) do
-local nxt = {}
-for _, c in ipairs(cands) do
-local idx = 0
-for _, ch in ipairs(c.o:GetChildren()) do
-if ch.Name == seg.n then
-idx = idx + 1
-table.insert(nxt, { o = ch, s = c.s + (idx == seg.i and 0 or 1) })
+local function bannerOk() return rightStage(txt(PICK .. "Stage/Banner/Name")) end
+local function goInfinity(alive)
+local t0, lastSeen = os.clock(), os.clock()
+local starts, movedHome = 0, false
+while os.clock() - t0 < 150 do
+if not alive() then return false, "đã dừng" end
+if not inLobby() then return true end
+local b = startBtn()
+if b and not pickerOpen() then
+lastSeen = os.clock()
+local title = txt(ROOM .. "Stage/Title")
+if rightStage(title) then
+starts = starts + 1
+if starts > 3 then return false, "bấm Start 3 lần nhưng không vào trận" end
+info("AUTO: bấm Start vào " .. title)
+addLog("AUTO: Start " .. title)
+if starts % 2 == 1 then
+Touch.tapButton(b, "Start", function() return true end, true)
+else
+fireButtonNoTouch(b)
 end
+waitUntil(function() return (not alive()) or not inLobby() end, 25, 0.5)
+else
+addLog("AUTO: phòng đang chọn '" .. title .. "' -> đổi map")
+local cm = vis(ROOM .. "ButtonsRow/Buttons/ChangeMap/Button")
+if cm then hit(cm, "Change Map", function() return pickerOpen() ~= nil end) end
 end
+elseif pickerOpen() then
+lastSeen = os.clock()
+if bannerOk() then
+info("AUTO: chọn " .. worldName() .. " Infinite")
+hit(pickerOpen(), "Select Stage", function() return pickerOpen() == nil end)
+else
+info("AUTO: chọn map " .. worldName())
+local w = at(PICK .. "Worlds/" .. st.world)
+if not w then
+local tab = vis(PICK .. "Tabs/default")
+if tab then hit(tab, "Story", function() return at(PICK .. "Worlds/" .. st.world) ~= nil end) end
+w = at(PICK .. "Worlds/" .. st.world)
+if not w then return false, "không thấy map " .. worldName() end
 end
-cands = nxt
-if #cands == 0 then break end
+scrollTo(w)
+Touch.tapButton(w, worldName(), function() return true end, true)
+local act = waitUntil(infiniteAct, 2.5, 0.2)
+if not act then
+fireButtonNoTouch(w)
+act = waitUntil(infiniteAct, 2.5, 0.2)
 end
-local ok = {}
-for _, c in ipairs(cands) do
-if c.o:IsA("GuiButton") and isHierarchyVisible(c.o) then table.insert(ok, c) end
+if act then hit(act, "Infinite", bannerOk) end
 end
-if #ok == 0 and step.t ~= "" and step.t ~= " " then
-local sgui = playerGui:FindFirstChild(step.p[1].n)
-for _, d in ipairs(sgui and sgui:GetDescendants() or {}) do
-if d:IsA("GuiButton") and isHierarchyVisible(d) and btnText(d) == step.t then
-table.insert(ok, { o = d, s = d.Name == step.p[#step.p].n and 0 or 5 })
-end
-end
-end
-local best, bs = nil, 1e9
-for _, c in ipairs(ok) do
-local same = btnText(c.o) == step.t
-if same or #ok == 1 then
-local sc = c.s + (same and 0 or 10) + (ui.seen(c.o) and 0 or 3)
-if sc < bs then best, bs = c.o, sc end
-end
-end
-return best
-end
-local function ready(step)
-local b = resolve(step)
-if not b then return nil end
-if step.pp then return b end
-if not ui.seen(b) then
-local sf = PathMode.findScroll(b)
-if sf and ui.seen(sf) then ensureVisibleInScroll(sf, b) end
-return ui.seen(b) and b or nil
-end
-return b
-end
-local function moveTo(pos)
+elseif vis(HUB .. "ListGroup/List/Progressive/Story") then
+lastSeen = os.clock()
+info("AUTO: mở Story")
+hit(vis(HUB .. "ListGroup/List/Progressive/Story"), "Story", function() return pickerOpen() ~= nil or startBtn() ~= nil end)
+elseif vis("LeftUI_test/Buttons/Play") then
+lastSeen = os.clock()
+info("AUTO: bấm Play")
+hit(vis("LeftUI_test/Buttons/Play"), "Play", function()
+return vis(HUB .. "ListGroup/List/Progressive/Story") ~= nil or startBtn() ~= nil or pickerOpen() ~= nil
+end, 4)
+elseif os.clock() - lastSeen > 6 then
+lastSeen = os.clock()
+closeGameWindows(false)
 local r = rootPart()
-if not (r and pos) then return end
-local v = Vector3.new(pos[1], pos[2], pos[3])
-if (r.Position - v).Magnitude > 12 then
-pcall(function() r.CFrame = CFrame.new(pos[1], pos[2] + 1, pos[3]) end)
-task.wait(1)
+if r and not movedHome then
+movedHome = true
+addLog("AUTO: rời bệ Stat để hiện nút Play")
+if homePos then
+pcall(function() r.CFrame = CFrame.new(homePos.X, homePos.Y + 2, homePos.Z) end)
+else
+pcall(function() r.CFrame = STAT_PAD_TARGET + Vector3.new(45, 12, 0) end)
 end
+end
+end
+task.wait(0.4)
+end
+return false, "quá 2 phút rưỡi chưa vào được trận"
 end
 local function lobbyPrompt()
-local nc = playerGui:FindFirstChild("NotificationCenter")
-local list = nc and nc:FindFirstChild("Prompts")
+local list = at("NotificationCenter/Prompts")
 if not list then return nil end
 for _, pr in ipairs(list:GetChildren()) do
 local yes, title = nil, nil
@@ -6104,118 +6072,113 @@ for _, d in ipairs(pr:GetDescendants()) do
 if d.Name == "Yes" and d:IsA("GuiButton") and isGuiVisible(d) then yes = d end
 if d.Name == "Title" and d:IsA("TextLabel") then title = cleanLower(d.Text) end
 end
-if yes and title and (string.find(title, "lobby", 1, true) or string.find(title, "sảnh", 1, true)) then return yes end
+if yes and title and string.find(title, "lobby", 1, true) then return yes end
 end
 return nil
 end
-local function lobbyOpeners()
+local function topIcons()
 local out = {}
-for _, d in ipairs(playerGui:GetDescendants()) do
-if d:IsA("GuiButton") and ui.seen(d) and not isOwnBotGui(d) then
-local sc, cur = nil, d
-while cur and cur ~= playerGui do
-local n = string.lower(cur.Name)
-if n == "notificationcenter" then sc = nil break end
-if string.find(n, "lobby", 1, true) then sc = 0 end
-cur = cur.Parent
+local bar = at("TopbarStandard/Holders/Left") or at("TopbarStandard")
+local cam = workspace.CurrentCamera
+local maxX = (cam and cam.ViewportSize.X or 1280) * 0.5
+for _, d in ipairs(bar and bar:GetDescendants() or {}) do
+if d:IsA("GuiButton") and d.Name == "ClickRegion" then
+local own = d.Parent
+while own.Parent and own ~= bar and own.Name ~= "IconButton" do own = own.Parent end
+local icon = own.Name == "IconButton" and own.Parent or d.Parent
+local words = string.lower(icon.Name)
+local spot = d.Parent
+for _, t in ipairs(spot:GetDescendants()) do
+if t:IsA("TextLabel") then words = words .. " " .. cleanLower(t.Text) end
 end
-local t = btnText(d)
-if (not sc) and #t < 30 and string.find(t, "lobby", 1, true) and not d:FindFirstAncestor("NotificationCenter") then sc = 1 end
-if sc then table.insert(out, { o = d, s = sc }) end
+local key = false
+for _, w in ipairs({ "lobby", "house", "home" }) do
+if string.find(words, w, 1, true) then key = true break end
+end
+local see = ui.seen(d) and d.AbsolutePosition.X < maxX
+if see or key then
+table.insert(out, { o = d, s = d.AbsolutePosition.X + (key and 100000 or 0), n = icon.Name, see = see })
 end
 end
-table.sort(out, function(x, y) return x.s < y.s end)
+end
+table.sort(out, function(x, y) return x.s > y.s end)
 return out
 end
-local function builtinExit(alive)
+local function cancelOtherPrompt()
+local list = at("NotificationCenter/Prompts")
+if not list or lobbyPrompt() then return end
+for _, d in ipairs(list:GetDescendants()) do
+if d.Name == "No" and d:IsA("GuiButton") and isGuiVisible(d) then
+fireButtonNoTouch(d)
+task.wait(0.4)
+if isGuiVisible(d) then Touch.tapButton(d, "Cancel", function(x) return not isGuiVisible(x) end, true) end
+end
+end
+end
+local function openLobbyPrompt(alive)
+for round = 1, 2 do
+local tried = {}
+for _ = 1, 8 do
+if not alive() then return nil end
+local pick = nil
+for _, c in ipairs(topIcons()) do
+if not tried[c.o] then pick = c break end
+end
+if not pick then break end
+tried[pick.o] = true
+info("AUTO: tìm nút ngôi nhà")
+addLog("AUTO: bấm nút trên cùng '" .. pick.n .. "'")
+local before = #topIcons()
+fireButtonNoTouch(pick.o)
+waitUntil(function() return lobbyPrompt() ~= nil or #topIcons() ~= before end, 1.5, 0.15)
+if not lobbyPrompt() and #topIcons() == before and pick.see then
+Touch.tapButton(pick.o, "Nút trên cùng", function() return lobbyPrompt() ~= nil or #topIcons() ~= before end, true)
+end
+task.wait(0.3)
 local yes = lobbyPrompt()
-if not yes then
-for _, c in ipairs(lobbyOpeners()) do
-if not alive() then return false, "đã dừng" end
-info("AUTO: mở bảng về lobby")
-fireButtonNoTouch(c.o)
-yes = waitUntil(lobbyPrompt, 2.5, 0.2)
-if yes then
-st.exitOk = true
-break
+if yes then return yes end
+cancelOtherPrompt()
+if #topIcons() < before then
+fireButtonNoTouch(pick.o)
+task.wait(0.5)
 end
 end
+task.wait(1)
 end
-if not yes then return false, "không thấy nút mở bảng về lobby" end
-if not alive() then return false, "đã dừng" end
-addLog("AUTO: bấm Teleport về lobby")
-local function gone() return lobbyPrompt() == nil end
-if not Touch.tapButton(yes, "Về lobby", gone, true) then
-fireButtonNoTouch(yes)
-if not waitUntil(gone, 2, 0.2) then return false, "bấm Teleport nhưng bảng chưa đóng" end
-end
-return true
-end
-local function replay(kind, alive)
-local steps = st.recs[kind]
-if kind == "exit" then
-local okX, errX = builtinExit(alive)
-if okX or not alive() then return okX, errX end
-if not steps or #steps == 0 then return false, errX end
-addLog("AUTO: " .. tostring(errX) .. " -> dùng đường đã ghi")
-end
-if not steps or #steps == 0 then return false, "chưa ghi " .. KINDS[kind] end
-local canMove = kind == "inf"
-if canMove then moveTo(steps[1].pos) end
-for i, step in ipairs(steps) do
-if not alive() then return false, "đã dừng" end
-info(string.format("AUTO %s: nút %d/%d", KINDS[kind], i, #steps))
-local nextStep = steps[i + 1]
-local skip = false
-local function look()
-if not alive() then return true end
-local b = ready(step)
-if b then return b end
-if nextStep and ready(nextStep) then skip = true return true end
 return nil
 end
-local b = waitUntil(look, i == 1 and 40 or 20, 0.4)
-if not b and canMove then
-moveTo(step.pos)
-b = waitUntil(look, 12, 0.4)
+local function goLobby(alive)
+local yes = lobbyPrompt()
+if not yes then
+yes = openLobbyPrompt(alive)
 end
 if not alive() then return false, "đã dừng" end
-if not b then return false, "không thấy nút #" .. i .. " '" .. step.t .. "'" end
-if not skip then
-task.wait(math.clamp(step.gap or 1, 0.6, 2.5))
-b = ready(step) or b
-local function moved()
-if step.pp then return nextStep ~= nil and ready(nextStep) ~= nil end
-if (not b.Parent) or (not ui.seen(b)) then return true end
-return nextStep ~= nil and ready(nextStep) ~= nil
+local function left() return (not alive()) or inLobby() end
+if yes then
+addLog("AUTO: bấm Teleport về lobby")
+local function gone() return lobbyPrompt() == nil end
+if not Touch.tapButton(yes, "Về lobby", gone, true) then fireButtonNoTouch(yes) end
+if waitUntil(left, 30, 0.5) then return true end
+addLog("AUTO: bấm Teleport nhưng chưa về lobby -> tự chuyển")
 end
-local pre = moved()
-if step.pp then
-pcall(function() b:InputHoldBegin() end)
-task.wait((b.HoldDuration or 0) + 0.15)
-pcall(function() b:InputHoldEnd() end)
-if nextStep and not waitUntil(moved, 4, 0.25) and type(fireproximityprompt) == "function" then
-pcall(fireproximityprompt, b)
+if not alive() then return false, "đã dừng" end
+addLog("AUTO: tự chuyển về lobby")
+info("AUTO: đang về lobby")
+local ok, err = pcall(function() game:GetService("TeleportService"):Teleport(LOBBY_PLACE, player) end)
+if waitUntil(left, 45, 0.5) then return true end
+return false, ok and "chưa về được lobby" or tostring(err)
 end
-elseif isGuiVisible(b) then
-Touch.tapButton(b, "AUTO", function() return true end, true)
-else
-fireButtonNoTouch(b)
+local macroTries = 0
+local function keepMacro()
+local path = "StageInformation/StageInfo/Inner/Buttons/AutoPlayRow/Mover/AutoPlay"
+local b = vis(path)
+if not b or macroTries >= 3 then return end
+local function isOff() return string.find(txt(path .. "/TextLabel"), "macro off", 1, true) ~= nil end
+if isOff() then
+macroTries = macroTries + 1
+addLog("AUTO: Macro đang tắt -> bật lại")
+hit(b, "Macro", function() return not isOff() end)
 end
-if nextStep and not step.pp and not pre and not waitUntil(moved, 5, 0.25) then
-if not Touch.tapButton(b, "AUTO", moved, true) then
-fireButtonNoTouch(b)
-waitUntil(moved, 2, 0.2)
-end
-end
-end
-end
-return true
-end
-local function inLobby()
-if game.PlaceId ~= st.lobby then return false end
-if st.lobby ~= st.farm then return true end
-return st.recs.inf ~= nil and st.recs.inf[1] ~= nil and resolve(st.recs.inf[1]) ~= nil
 end
 local function rollAll(alive)
 local real0 = PathMode.rollReal or 0
@@ -6284,7 +6247,7 @@ end
 local fails = 0
 while alive() do
 local due = os.time() >= st.nextAt
-local kind = nil
+local go, name = nil, nil
 if inLobby() then
 if due then
 if not rollAll(alive) then
@@ -6297,62 +6260,48 @@ st.rejoin = 0
 save()
 closeGameWindows(false)
 end
-kind = "inf"
+go, name = goInfinity, "vào Infinity"
 elseif due then
-kind = "exit"
-elseif count("again") > 0 and ready(st.recs.again[1]) then
-replay("again", alive)
-task.wait(5)
+go, name = goLobby, "về lobby"
 else
+keepMacro()
 info("AUTO: đang farm | quay stat sau " .. fmtLeft())
 task.wait(5)
 end
-if kind and alive() then
-local wasLobby = kind == "inf"
-local ok, err = replay(kind, alive)
-local moved = ok and waitUntil(function() return (not alive()) or inLobby() ~= wasLobby end, 60, 1)
+if go and alive() then
+local ok, err = go(alive)
 if not alive() then return end
-if moved then
+if ok then
 fails = 0
+waitUntil(function() return not alive() end, 20, 1)
 else
 fails = fails + 1
-addLog("AUTO: " .. KINDS[kind] .. " chưa được (" .. (err or "bấm hết nút nhưng chưa chuyển map") .. ") lần " .. fails)
-if fails == 3 then ui.sendLog("AUTO bị kẹt: " .. KINDS[kind] .. " lỗi 3 lần (" .. (err or "chưa chuyển map") .. ")") end
-if kind == "exit" and count("again") > 0 and ready(st.recs.again[1]) then replay("again", alive) end
+addLog("AUTO: chưa " .. name .. " được (" .. tostring(err) .. ") lần " .. fails)
+if fails == 3 then ui.sendLog("AUTO bị kẹt: chưa " .. name .. " được 3 lần (" .. tostring(err) .. ")") end
+closeGameWindows(false)
+if fails % 3 == 0 and inLobby() then
+addLog("AUTO: kẹt ở lobby -> vào lại lobby cho sạch")
+ensureQueue()
+pcall(function() game:GetService("TeleportService"):Teleport(LOBBY_PLACE, player) end)
+waitUntil(function() return not alive() end, 40, 1)
+end
 local waitS = math.min(15 * fails, 300)
-info("AUTO: lỗi " .. KINDS[kind] .. ", thử lại sau " .. waitS .. "s")
+info("AUTO: chưa " .. name .. " được, thử lại sau " .. waitS .. "s")
 waitUntil(function() return not alive() end, waitS, 1)
 end
 end
 end
 end)
 end
-table.insert(cleanupConns, { Disconnect = function()
-loopId = loopId + 1
-for _, c in ipairs(recConns) do pcall(function() c:Disconnect() end) end
-end })
-local function canPersist()
-if type(writefile) ~= "function" or type(readfile) ~= "function" then
-info("Executor không có writefile/readfile nên AUTO không chạy qua map được")
-return false
-end
-return true
-end
+table.insert(cleanupConns, { Disconnect = function() loopId = loopId + 1 end })
 ui.btnAuto.MouseButton1Click:Connect(function()
 if st.on then
 setOn(false, "Đã tắt AUTO")
 if isRunning then stopLoop("AUTO tắt") end
-if isTransferRunning then stopTransfer("AUTO tắt") end
 return
 end
-if recording then stopRec() end
-if not canPersist() then return end
-if count("inf") == 0 then
-info("Cần GHI đường LOBBY → INFINITY trước")
-return
-end
-if count("exit") == 0 and not st.exitOk and #lobbyOpeners() == 0 and not lobbyPrompt() then
-info("Cần GHI đường TRẬN → LOBBY, hoặc bấm BẬT AUTO khi đang ở trong trận")
+if type(writefile) ~= "function" or type(readfile) ~= "function" then
+info("Executor không có writefile/readfile nên AUTO không chạy qua map được")
 return
 end
 if isTransferRunning then stopTransfer("Dừng chuyển stat để chạy AUTO") end
@@ -6361,7 +6310,7 @@ setOn(true)
 if not ensureQueue() then
 addLog("Executor không có queue_on_teleport: hãy cho script vào thư mục autoexec để tự chạy lại sau khi chuyển map")
 end
-addLog("BẬT AUTO: mỗi " .. st.hours .. " giờ về lobby quay stat")
+addLog("BẬT AUTO: farm " .. worldName() .. " Infinite, mỗi " .. st.hours .. " giờ về lobby quay stat")
 startLoop(3)
 end)
 ui.btnRollNow.MouseButton1Click:Connect(function()
@@ -6370,42 +6319,41 @@ st.nextAt = os.time()
 save()
 addLog("AUTO: quay stat ngay")
 end)
-for k, b in pairs(ui.recBtns) do
-b.MouseButton1Click:Connect(function()
-if st.on then info("Tắt AUTO trước khi ghi") return end
-if not canPersist() then return end
-if recording == k then
-stopRec()
-info("Đã lưu " .. KINDS[k] .. " (" .. count(k) .. " nút)")
-else
-startRec(k)
+ui.btnWorld.MouseButton1Click:Connect(function()
+local idx = 0
+for i, w in ipairs(WORLDS) do
+if w[1] == st.world then idx = i end
 end
+st.world = WORLDS[idx % #WORLDS + 1][1]
+save()
+refresh()
 end)
-end
-for k, b in pairs(ui.testBtns) do
-b.MouseButton1Click:Connect(function()
-if st.on or recording or replaying then info("Tắt AUTO / dừng ghi trước khi thử") return end
-replaying = true
+local function test(name, needLobby, fn)
+if st.on or testing then info("Tắt AUTO trước khi thử") return end
+if inLobby() ~= needLobby then info(needLobby and "Phải đang ở lobby mới thử được" or "Phải đang ở trong trận mới thử được") return end
+testing = true
 ensureQueue()
 task.spawn(function()
-local ok, err = replay(k, function() return screenGui.Parent ~= nil and not st.on end)
-replaying = false
-info("THỬ " .. KINDS[k] .. ": " .. (ok and "đã bấm hết nút" or tostring(err)))
+local ok, err = fn(function() return screenGui.Parent ~= nil and not st.on end)
+testing = false
+info("THỬ " .. name .. ": " .. (ok and "được" or tostring(err)))
 addLog(ui.lblAuto.Text)
 end)
+end
+ui.btnTestInf.MouseButton1Click:Connect(function() test("vào Infinity", true, goInfinity) end)
+ui.btnTestLobby.MouseButton1Click:Connect(function() test("về lobby", false, goLobby) end)
+if inLobby() then
+task.spawn(function()
+local r = waitUntil(rootPart, 20, 0.5)
+local p = r and r.Position
+if p and (p - STAT_PAD_POS).Magnitude > 25 then homePos = p end
 end)
 end
-ui.btnCopyRec.MouseButton1Click:Connect(function()
-if type(setclipboard) ~= "function" then info("Executor không có setclipboard") return end
-local js = ui.autoJson({ lobby = st.lobby, farm = st.farm, recs = st.recs })
-setclipboard(js)
-info("Đã copy đường đi vào clipboard")
-ui.sendHook("duong_di.txt", js, "Đường đi AUTO")
-end)
 refresh()
 if st.on then
 ensureQueue()
 switchTab("AUTO")
+st.nextAt = st.nextAt or os.time() + st.hours * 3600
 addLog("AUTO đang bật, " .. (inLobby() and "đang ở lobby" or "đang ở trận") .. " | quay stat sau " .. fmtLeft())
 startLoop(10)
 end
@@ -6414,7 +6362,7 @@ setupAuto()
 end, function(e) return tostring(e) .. "\n" .. tostring(debug.traceback()) end)
 if not __ok then
 pcall(function()
-local msg = "LOI v6.25:\n" .. tostring(__err)
+local msg = "LOI v6.28:\n" .. tostring(__err)
 warn(msg)
 print(msg)
 if type(setclipboard) == "function" then pcall(setclipboard, msg) end
